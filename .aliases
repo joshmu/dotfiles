@@ -313,8 +313,8 @@ alias open-pr-with-target='~/dotfiles/scripts/open-pr-with-target.sh'
 # Update all git repos in current directory
 alias update-repos='$HOME/dotfiles/scripts/update-repos.ts'
 
-# YouTube transcript extraction
-alias yt-transcript='~/dotfiles/scripts/yt-transcript.ts'
+# YouTube video bundle (metadata, chapters, transcript, comments) via the youtube Claude skill
+alias yt-transcript='bun ~/.claude/skills/youtube/scripts/youtube.ts fetch'
 
 # AI Harness
 alias wp="~/.claude/poc/worker-planner-v2/wp.ts"

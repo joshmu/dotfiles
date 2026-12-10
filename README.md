@@ -108,7 +108,6 @@ All scripts in `scripts/` are TypeScript files using Bun runtime with shebang `#
 - `worktree.ts` - Interactive git worktree management
 - `update-repos.ts` - Batch update git repositories
 - `repo-pack.ts` - Repository packaging utility
-- `yt-transcript.ts` - YouTube transcript extraction
 - `open-pr-with-target.sh` - PR creation with custom target branch
 - `check-merge-conflicts.sh` - Pre-PR merge conflict checker
 - `check-gh-token.sh` - Inspect GitHub token scopes/permissions/expiration (read-only, exposed via `bin/check-gh-token`)
