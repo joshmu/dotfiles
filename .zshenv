@@ -67,6 +67,8 @@ fi
 if [[ -o interactive && -n "$OUTBOX_PANE_EXEC" ]]; then
   _pane_exec=$OUTBOX_PANE_EXEC
   unset OUTBOX_PANE_EXEC
+  # .zshrc never runs in this pane, so load the private exports it would (the Jira credentials a send needs)
+  [[ -r ~/.aliases_private ]] && source ~/.aliases_private
   exec sh "$_pane_exec"
 fi
 
