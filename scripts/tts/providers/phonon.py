@@ -18,7 +18,8 @@ Contract (same as kokoro.py):
   - Exits non-zero (silently unless DEBUG=1) if the runtime or voice fails.
 
 The model and voice catalog download on first use into the Hugging Face cache;
-setup.sh primes them so the first spoken line is not delayed.
+setup.sh primes them so the first spoken line is not delayed. Later calls load
+from that cache offline and only go online if it can't serve the request.
 """
 
 import hashlib
@@ -61,6 +62,31 @@ def _log(msg: str) -> None:
         print(f"[phonon] {msg}", file=sys.stderr)
 
 
+def _synth_once(ptts, np, text: str, cfg: dict):
+    tts = ptts.TTS(lang=cfg["lang"], voice_catalog=ptts.DEFAULT_VOICE_CATALOG)
+    chunks = [np.asarray(c, dtype=np.float32).reshape(-1) for c in tts.stream(text, voice=cfg["voice"])]
+    if not chunks:
+        return None, 0
+    return np.clip(np.concatenate(chunks), -1.0, 1.0), int(getattr(tts, "sample_rate", 24000))
+
+
+def _synth(ptts, np, text: str, cfg: dict):
+    # Offline first: with the model and voice already in the Hugging Face cache,
+    # the hub revision check is the slowest part of a call (~0.5-1.5 s of a
+    # ~0.2 s run). Go online only when the cache can't serve the request
+    # (first use, a new voice, a cleared cache), which also re-primes it.
+    if os.environ.get("HF_HUB_OFFLINE"):
+        return _synth_once(ptts, np, text, cfg)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    try:
+        return _synth_once(ptts, np, text, cfg)
+    except Exception as e:
+        _log(f"offline load failed, retrying online: {e}")
+    finally:
+        del os.environ["HF_HUB_OFFLINE"]
+    return _synth_once(ptts, np, text, cfg)
+
+
 def main() -> int:
     text = _read_text()
     if not text:
@@ -77,15 +103,12 @@ def main() -> int:
         return 1
 
     try:
-        tts = ptts.TTS(lang=cfg["lang"], voice_catalog=ptts.DEFAULT_VOICE_CATALOG)
-        chunks = [np.asarray(c, dtype=np.float32).reshape(-1) for c in tts.stream(text, voice=cfg["voice"])]
-        if not chunks:
-            _log("no audio produced")
-            return 1
-        samples = np.clip(np.concatenate(chunks), -1.0, 1.0)
-        rate = int(getattr(tts, "sample_rate", 24000))
+        samples, rate = _synth(ptts, np, text, cfg)
     except Exception as e:
         _log(f"synth failed: {e}")
+        return 1
+    if samples is None:
+        _log("no audio produced")
         return 1
 
     digest = hashlib.sha1(f"{text}|{cfg['voice']}".encode("utf-8")).hexdigest()[:12]
