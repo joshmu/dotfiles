@@ -20,8 +20,13 @@ const bothOn: ToggleChecker = (p) => p.endsWith("/kokoro") || p.endsWith("/eleve
 
 describe("expandPath", () => {
   test("expands leading ~ to HOME", () => {
+    const realHome = process.env.HOME;
     process.env.HOME = "/Users/test";
-    expect(expandPath("~/.toggles/foo")).toBe("/Users/test/.toggles/foo");
+    try {
+      expect(expandPath("~/.toggles/foo")).toBe("/Users/test/.toggles/foo");
+    } finally {
+      process.env.HOME = realHome;
+    }
   });
 
   test("leaves non-tilde paths unchanged", () => {

@@ -2,7 +2,8 @@
 # setup.sh — bootstrap local TTS cascade.
 #   - Verifies/installs uv (for kokoro.py inline-script deps).
 #   - Downloads Kokoro ONNX model + voices to ~/.cache/kokoro.
-#   - Touches ~/.claude/.toggles/kokoro (default tier ON).
+#   - Touches ~/.claude/.toggles/phonon and ~/.claude/.toggles/kokoro (default tiers ON;
+#     phonon is first, kokoro is its fallback).
 #   - Touches ~/.claude/.toggles/media-duck (pause media during TTS, default ON).
 # Idempotent: re-running is safe.
 
@@ -14,6 +15,7 @@ CONFIG_EXAMPLE="$SCRIPT_DIR/config.json.example"
 KOKORO_DIR="${KOKORO_DIR:-$HOME/.cache/kokoro}"
 TOGGLES_DIR="$HOME/.claude/.toggles"
 KOKORO_TOGGLE="$TOGGLES_DIR/kokoro"
+PHONON_TOGGLE="$TOGGLES_DIR/phonon"
 MEDIA_DUCK_TOGGLE="$TOGGLES_DIR/media-duck"
 
 MODEL_URL="https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
@@ -104,6 +106,13 @@ main() {
     info "kokoro toggle already enabled"
   fi
 
+  if [ ! -f "$PHONON_TOGGLE" ]; then
+    info "enabling phonon tier (touch $PHONON_TOGGLE)"
+    touch "$PHONON_TOGGLE"
+  else
+    info "phonon toggle already enabled"
+  fi
+
   if [ ! -f "$MEDIA_DUCK_TOGGLE" ]; then
     info "enabling media-duck (touch $MEDIA_DUCK_TOGGLE)"
     touch "$MEDIA_DUCK_TOGGLE"
@@ -113,6 +122,9 @@ main() {
 
   info "priming kokoro.py uv-resolve (first run only)"
   echo "" | "$SCRIPT_DIR/providers/kokoro.py" >/dev/null 2>&1 || true
+
+  info "priming phonon.py (downloads the Phonon model and voice catalog on first run)"
+  "$SCRIPT_DIR/providers/phonon.py" "ready" >/dev/null 2>&1 || warn "phonon prime failed; kokoro stays the fallback"
 
   info "setup complete"
   printf '\nNext:\n'

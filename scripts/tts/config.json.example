@@ -1,11 +1,22 @@
 {
-  "cascade": ["elevenlabs", "kokoro", "say-default"],
+  "cascade": [
+    "elevenlabs",
+    "phonon",
+    "kokoro",
+    "say-default"
+  ],
   "providers": {
     "elevenlabs": {
       "togglePath": "~/.claude/.toggles/elevenlabs",
       "maxChars": 250,
       "summarizer": "canned",
       "scriptPath": "~/dotfiles/scripts/elevenlabs/elevenlabs-tts.ts"
+    },
+    "phonon": {
+      "togglePath": "~/.claude/.toggles/phonon",
+      "voice": "Harper",
+      "lang": "en",
+      "summarizer": "haiku"
     },
     "kokoro": {
       "togglePath": "~/.claude/.toggles/kokoro",

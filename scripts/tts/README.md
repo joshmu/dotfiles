@@ -1,6 +1,6 @@
 # tts — pluggable TTS cascade for Claude Code notifications
 
-Three-tier cascade with per-tier summarizer mapping. Used by:
+Four-tier cascade (ElevenLabs, Phonon, Kokoro, macOS `say`) with per-tier summarizer mapping. Used by:
 
 - `~/.claude/skills/speak/speak.sh` (manual `/speak <text>` invocation)
 - `~/.claude/hooks/utils/notification.ts` — auto-fires on:
@@ -20,12 +20,18 @@ flowchart TD
     Orch --> Pick{Active tier?}
 
     Pick -->|elevenlabs ON| EL_GRP
+    Pick -->|phonon ON| PH_GRP
     Pick -->|kokoro ON| KO_GRP
     Pick -->|fallback| SAY_GRP
 
     subgraph EL_GRP[ElevenLabs tier - premium, quota-bound]
         EL_S[Canned summarizer] --> EL_T[/Cacheable phrase/]
         EL_T --> EL_P[[elevenlabs-tts.ts]]
+    end
+
+    subgraph PH_GRP[Phonon tier - local neural, fastest, free]
+        PH_S[Haiku summarizer] --> PH_T[/Dynamic summary/]
+        PH_T --> PH_P[[phonon.py]]
     end
 
     subgraph KO_GRP[Kokoro tier - local neural, free]
@@ -44,6 +50,7 @@ flowchart TD
     SAY_S -.reads.-> EvtMap
 
     EL_P --> Audio[/audio path on stdout/]
+    PH_P --> Audio
     KO_P --> Audio
     SAY_P --> Audio
     Audio --> Play([afplay])
@@ -57,7 +64,7 @@ flowchart TD
 ~/dotfiles/scripts/tts/setup.sh
 ```
 
-Installs `uv` if missing, downloads Kokoro ONNX models (~350 MB) to `~/.cache/kokoro/`, touches `~/.claude/.toggles/kokoro` (default ON).
+Installs `uv` if missing, downloads Kokoro ONNX models (~350 MB) to `~/.cache/kokoro/`, touches `~/.claude/.toggles/phonon` and `~/.claude/.toggles/kokoro` (default ON), and primes Phonon (its model and voice catalog download into the Hugging Face cache on first run).
 
 ## Toggles
 
@@ -66,7 +73,8 @@ File-presence convention at `~/.claude/.toggles/<name>`:
 | File         | Tier / Feature                       | Default            |
 | ------------ | ------------------------------------ | ------------------ |
 | `elevenlabs` | ElevenLabs (paid, quota-bound)       | OFF — opt-in       |
-| `kokoro`     | Kokoro local neural                  | **ON** after setup |
+| `phonon`     | Phonon 31m local neural, voice Harper | **ON** after setup |
+| `kokoro`     | Kokoro local neural (Phonon fallback) | **ON** after setup |
 | `media-duck` | Pause media during TTS, resume after | **ON** after setup |
 
 `say` is always available as final fallback.
@@ -105,15 +113,20 @@ Examples:
 - Say fallback → `acme-memory - ready` (canned phrase by event)
 - Notification w/ raw message + canned tier → `acme-memory - Claude is waiting for your input`
 
+## Phonon tier
+
+[Phonon 31m](https://github.com/gradium-ai/xn-ptts) (`ptts` on PyPI, Apache-2.0) runs from a uv inline script with no system packages. The default voice is `Harper` (American, confident and friendly); set `voice` in the `phonon` provider config to any English name from the catalog (`ptts.catalog_voices()`, e.g. `Everly`, `Juniper`, `Maeve`, `Imogen`). Measured on an M-series Mac (2026-12-15): warm, first audio in under 35 ms and a 12 s reply in ~0.6 s, about 5x faster than warm Kokoro; a cold per-call run (what this provider does) is ~3.5 s including the ~2 s model load. Output is 24 kHz mono WAV.
+
 ## Configuration
 
 Edit `~/dotfiles/scripts/tts/config.json`:
 
 ```json
 {
-  "cascade": ["elevenlabs", "kokoro", "say-default"],
+  "cascade": ["elevenlabs", "phonon", "kokoro", "say-default"],
   "providers": {
     "elevenlabs": { "summarizer": "canned" },
+    "phonon": { "voice": "Harper", "summarizer": "haiku" },
     "kokoro": { "summarizer": "haiku" },
     "say-default": { "summarizer": "canned" }
   }
