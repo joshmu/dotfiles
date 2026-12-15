@@ -3,7 +3,6 @@
 # requires-python = ">=3.10"
 # dependencies = [
 #   "ptts==0.8.5",
-#   "numpy>=1.26",
 # ]
 # ///
 """
@@ -27,7 +26,6 @@ import json
 import os
 import sys
 import tempfile
-import wave
 from pathlib import Path
 
 DEFAULTS = {
@@ -37,9 +35,10 @@ DEFAULTS = {
 
 DEBUG = os.environ.get("DEBUG") == "1"
 
-# Part of the WAV cache key, so a runtime upgrade never replays old audio.
-# Keep in step with the ptts pin in the script header.
-PTTS_PIN = "ptts==0.8.5"
+# Part of the WAV cache key: a hash of this script, which includes the ptts pin
+# in its header, so upgrading the runtime or editing synthesis never replays
+# old audio and there is no second pin to keep in step.
+SCRIPT_HASH = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:8]
 
 
 def _read_text() -> str:
@@ -67,29 +66,27 @@ def _log(msg: str) -> None:
         print(f"[phonon] {msg}", file=sys.stderr)
 
 
-def _synth_once(ptts, np, text: str, cfg: dict):
+def _synth_once(ptts, text: str, cfg: dict, path: Path) -> float:
     tts = ptts.TTS(lang=cfg["lang"], voice_catalog=ptts.DEFAULT_VOICE_CATALOG)
-    chunks = [np.asarray(c, dtype=np.float32).reshape(-1) for c in tts.stream(text, voice=cfg["voice"])]
-    if not chunks:
-        return None, 0
-    return np.clip(np.concatenate(chunks), -1.0, 1.0), int(getattr(tts, "sample_rate", 24000))
+    # ptts writes the 16-bit mono WAV itself, so numpy is never imported here.
+    return tts.save(str(path), text, voice=cfg["voice"])
 
 
-def _synth(ptts, np, text: str, cfg: dict):
+def _synth(ptts, text: str, cfg: dict, path: Path) -> float:
     # Offline first: with the model and voice already in the Hugging Face cache,
     # the hub revision check is the slowest part of a call (~0.5-1.5 s of a
     # ~0.2 s run). Go online only when the cache can't serve the request
     # (first use, a new voice, a cleared cache), which also re-primes it.
     if os.environ.get("HF_HUB_OFFLINE"):
-        return _synth_once(ptts, np, text, cfg)
+        return _synth_once(ptts, text, cfg, path)
     os.environ["HF_HUB_OFFLINE"] = "1"
     try:
-        return _synth_once(ptts, np, text, cfg)
+        return _synth_once(ptts, text, cfg, path)
     except Exception as e:
         _log(f"offline load failed, retrying online: {e}")
     finally:
         del os.environ["HF_HUB_OFFLINE"]
-    return _synth_once(ptts, np, text, cfg)
+    return _synth_once(ptts, text, cfg, path)
 
 
 def main() -> int:
@@ -100,39 +97,27 @@ def main() -> int:
     cfg = _load_config()
 
     # Same text and voice -> same WAV: reuse it (canned Stop lines repeat).
-    digest = hashlib.sha1(f"{text}|{cfg['voice']}|{cfg['lang']}|{PTTS_PIN}".encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha1(f"{text}|{cfg['voice']}|{cfg['lang']}|{SCRIPT_HASH}".encode("utf-8")).hexdigest()[:12]
     out_path = Path(tempfile.gettempdir()) / f"phonon-{digest}.wav"
     if out_path.is_file() and out_path.stat().st_size > 44:
         print(out_path)
         return 0
 
     try:
-        import numpy as np
         import ptts
     except ImportError as e:
         _log(f"deps not installed: {e}")
         return 1
 
-    try:
-        samples, rate = _synth(ptts, np, text, cfg)
-    except Exception as e:
-        _log(f"synth failed: {e}")
-        return 1
-    if samples is None:
-        _log("no audio produced")
-        return 1
-
     # Write then rename, so a concurrent call never reuses a half-written WAV.
-    tmp_path = out_path.with_suffix(f".{os.getpid()}.tmp")
+    tmp_path = out_path.with_suffix(f".{os.getpid()}.tmp.wav")
     try:
-        with wave.open(str(tmp_path), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(rate)
-            w.writeframes((samples * 32767).astype("<i2").tobytes())
+        if not _synth(ptts, text, cfg, tmp_path):
+            _log("no audio produced")
+            return 1
         os.replace(tmp_path, out_path)
     except Exception as e:
-        _log(f"write failed: {e}")
+        _log(f"synth failed: {e}")
         return 1
 
     print(out_path)

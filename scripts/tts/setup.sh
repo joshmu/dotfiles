@@ -126,6 +126,11 @@ main() {
   info "priming phonon.py (downloads the Phonon model and voice catalog on first run)"
   "$SCRIPT_DIR/providers/phonon.py" "ready" >/dev/null 2>&1 || warn "phonon prime failed; kokoro stays the fallback"
 
+  info "pre-building the Swift mute detectors (swiftrun.sh rebuilds them when the source changes)"
+  for det in mic-in-use webcam-in-use; do
+    "$SCRIPT_DIR/../swiftrun.sh" "$SCRIPT_DIR/../$det.swift" >/dev/null 2>&1 || true
+  done
+
   info "setup complete"
   printf '\nNext:\n'
   printf '  - flip the elevenlabs tier ON manually if you have an API key:  touch ~/.claude/.toggles/elevenlabs\n'

@@ -35,6 +35,16 @@ describe.skipIf(!hasSwiftc)("swiftrun.sh", () => {
     expect(run(src)).toBe(3);
   }, 60000);
 
+  test("restoring an older copy with an older mtime runs the restored code", () => {
+    const src = join(dir, "restore.swift");
+    writeFileSync(src, "import Foundation\nexit(5)\n");
+    expect(run(src)).toBe(5);
+    writeFileSync(src, "import Foundation\nexit(6)\n");
+    const past = new Date(Date.now() - 86400000);
+    utimesSync(src, past, past); // older than the cached binary (cp -p, backup restore)
+    expect(run(src)).toBe(6);
+  }, 60000);
+
   test("same file name in two folders never shares a binary", () => {
     for (const [sub, code] of [
       ["a", 0],
