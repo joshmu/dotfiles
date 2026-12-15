@@ -4,7 +4,6 @@
 # dependencies = [
 #   "ptts==0.8.5",
 #   "numpy>=1.26",
-#   "soundfile>=0.12.1",
 # ]
 # ///
 """
@@ -28,6 +27,7 @@ import json
 import os
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 DEFAULTS = {
@@ -109,7 +109,6 @@ def main() -> int:
     try:
         import numpy as np
         import ptts
-        import soundfile as sf
     except ImportError as e:
         _log(f"deps not installed: {e}")
         return 1
@@ -126,7 +125,11 @@ def main() -> int:
     # Write then rename, so a concurrent call never reuses a half-written WAV.
     tmp_path = out_path.with_suffix(f".{os.getpid()}.tmp")
     try:
-        sf.write(str(tmp_path), samples, rate, subtype="PCM_16", format="WAV")
+        with wave.open(str(tmp_path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes((samples * 32767).astype("<i2").tobytes())
         os.replace(tmp_path, out_path)
     except Exception as e:
         _log(f"write failed: {e}")

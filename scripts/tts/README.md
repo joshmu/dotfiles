@@ -115,7 +115,7 @@ Examples:
 
 ## Phonon tier
 
-[Phonon 31m](https://github.com/gradium-ai/xn-ptts) (`ptts` on PyPI, Apache-2.0) runs from a uv inline script with no system packages. The default voice is `Harper` (American, confident and friendly); set `voice` in the `phonon` provider config to any English name from the catalog (`ptts.catalog_voices()`, e.g. `Everly`, `Juniper`, `Maeve`, `Imogen`). Measured on an M-series Mac (2026-12-15): warm, first audio in under 35 ms and a 12 s reply in ~0.6 s, about 5x faster than warm Kokoro; a cold per-call run (what this provider does) is ~3.5 s including the ~2 s model load. Output is 24 kHz mono WAV.
+[Phonon 31m](https://github.com/gradium-ai/xn-ptts) (`ptts` on PyPI, Apache-2.0) runs from a uv inline script with no system packages. The default voice is `Harper` (American, confident and friendly); set `voice` in the `phonon` provider config to any English name from the catalog (`ptts.catalog_voices()`, e.g. `Everly`, `Juniper`, `Maeve`, `Imogen`). Measured on an M-series Mac (2026-12-15): warm, first audio in under 35 ms and a 12 s reply in ~0.6 s, about 5x faster than warm Kokoro; per call, the provider loads from the Hugging Face cache with `HF_HUB_OFFLINE=1` (the online revision check was ~0.5-1.5 s of every call; the model load itself is ~30 ms) and only goes online when the cache can't serve the request. A short line is ~0.2 s end to end, and a repeated line (same text and voice) reuses its WAV in /tmp. Output is 24 kHz mono WAV.
 
 ## Configuration
 
@@ -187,7 +187,7 @@ cd ~/dotfiles/scripts/tts && bun test
 
 ## Audio mute gates
 
-Both `speak.sh` and `notification.ts` skip audio when any of these detectors exits `0`. Notification.ts runs all three in parallel via `Promise.all`; speak.sh short-circuits on the first match.
+Both `speak.sh` and `notification.ts` skip audio when any of these detectors exits `0`. Both run all three in parallel. Local synthesis (speak.sh, and the hook's Stop line) starts at the same time and is only played once every detector has said "not muted"; the haiku summary (Notification) and any run with the ElevenLabs toggle on wait for the detectors first, so a muted call spends nothing.
 
 | Script                                      | Detects                 | Mechanism                                                                                                                                                      | Env var override             |
 | ------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -199,7 +199,7 @@ Behaviour:
 
 - Visual osascript notifications and Telegram notifications continue to fire from the hook path; only the audio is silenced.
 - Audio generation (Haiku LLM / Kokoro / ElevenLabs) is also skipped when muted — no wasted spend.
-- Swift detectors interpret on every call (~400ms warm, ~2.8s cold). Acceptable for non-interactive hooks; if the cold start ever becomes an issue, pre-compile via `swiftc -O <file>.swift -o <bin>` and point the env override at the binary.
+- `.swift` detectors run through `~/dotfiles/scripts/swiftrun.sh` (override `SWIFTRUN_SCRIPT`), which keeps a compiled binary per source path in `~/.cache/swiftrun` (`SWIFTRUN_CACHE`) and rebuilds it when the source is newer. A cached run is ~30-80 ms instead of ~0.3-1.7 s; the first run after an edit pays the ~2 s build. If `swiftc` or the cache is unavailable it falls back to `swift <file>`, so the exit code never depends on the cache.
 - Disable an individual gate: `chmod -x ~/dotfiles/scripts/<name>` (or delete it).
 - Manual check: e.g. `~/dotfiles/scripts/mic-in-use.swift && echo muted || echo audible`.
 
