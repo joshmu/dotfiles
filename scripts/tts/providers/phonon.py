@@ -13,7 +13,8 @@ Phonon 31m TTS provider for the cascade orchestrator (https://github.com/gradium
 Contract (same as kokoro.py):
   - Reads text from argv (joined) or stdin.
   - Reads JSON provider config from TTS_PROVIDER_CONFIG env var (optional).
-  - Writes a 24 kHz mono WAV to /tmp/phonon-<sha1>.wav.
+  - Writes a 24 kHz mono WAV to /tmp/phonon-<sha1>.wav, reused when the same
+    text and voice come again.
   - Prints the audio path on the last line of stdout.
   - Exits non-zero (silently unless DEBUG=1) if the runtime or voice fails.
 
@@ -35,6 +36,10 @@ DEFAULTS = {
 }
 
 DEBUG = os.environ.get("DEBUG") == "1"
+
+# Part of the WAV cache key, so a runtime upgrade never replays old audio.
+# Keep in step with the ptts pin in the script header.
+PTTS_PIN = "ptts==0.8.5"
 
 
 def _read_text() -> str:
@@ -94,6 +99,13 @@ def main() -> int:
 
     cfg = _load_config()
 
+    # Same text and voice -> same WAV: reuse it (canned Stop lines repeat).
+    digest = hashlib.sha1(f"{text}|{cfg['voice']}|{cfg['lang']}|{PTTS_PIN}".encode("utf-8")).hexdigest()[:12]
+    out_path = Path(tempfile.gettempdir()) / f"phonon-{digest}.wav"
+    if out_path.is_file() and out_path.stat().st_size > 44:
+        print(out_path)
+        return 0
+
     try:
         import numpy as np
         import ptts
@@ -111,11 +123,11 @@ def main() -> int:
         _log("no audio produced")
         return 1
 
-    digest = hashlib.sha1(f"{text}|{cfg['voice']}".encode("utf-8")).hexdigest()[:12]
-    out_path = Path(tempfile.gettempdir()) / f"phonon-{digest}.wav"
-
+    # Write then rename, so a concurrent call never reuses a half-written WAV.
+    tmp_path = out_path.with_suffix(f".{os.getpid()}.tmp")
     try:
-        sf.write(str(out_path), samples, rate, subtype="PCM_16")
+        sf.write(str(tmp_path), samples, rate, subtype="PCM_16", format="WAV")
+        os.replace(tmp_path, out_path)
     except Exception as e:
         _log(f"write failed: {e}")
         return 1
