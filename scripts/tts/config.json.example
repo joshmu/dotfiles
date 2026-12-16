@@ -16,7 +16,7 @@
       "togglePath": "~/.claude/.toggles/phonon",
       "voice": "Harper",
       "lang": "en",
-      "summarizer": "haiku"
+      "summarizer": "canned"
     },
     "kokoro": {
       "togglePath": "~/.claude/.toggles/kokoro",
