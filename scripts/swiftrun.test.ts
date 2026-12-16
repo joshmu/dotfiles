@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, writeFileSync, utimesSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync, utimesSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { execSync, spawnSync } from "child_process";
@@ -17,7 +17,7 @@ beforeAll(() => {
   cache = join(dir, "cache");
 });
 afterAll(() => {
-  execSync(`trash ${JSON.stringify(dir)}`);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 // Mute detectors rely on the exit code: 0 = mute. These pin that swiftrun
