@@ -1,9 +1,5 @@
 # This is Git's per-user configuration file.
 
-# Machine-specific values (e.g. user.signingkey) live in an untracked
-# ~/.gitconfig.local on each machine. See gitconfig.local.example / README.
-[include]
-	path = ~/.gitconfig.local
 
 [user]
 	email = hello@joshmu.dev
@@ -63,3 +59,9 @@
 	allowedSignersFile = ~/.config/git/allowed_signers
 [url "git@github.com:"]
 	insteadOf = https://github.com/
+
+# Machine-specific values (e.g. user.signingkey, per-directory overrides) live in an
+# untracked ~/.gitconfig.local on each machine. See gitconfig.local.example / README.
+# Included last so its values override the defaults above.
+[include]
+	path = ~/.gitconfig.local
