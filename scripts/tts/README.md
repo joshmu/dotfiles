@@ -126,12 +126,16 @@ Edit `~/dotfiles/scripts/tts/config.json`:
   "cascade": ["elevenlabs", "phonon", "kokoro", "say-default"],
   "providers": {
     "elevenlabs": { "summarizer": "canned" },
-    "phonon": { "voice": "Harper", "summarizer": "haiku" },
+    "phonon": { "voice": "Harper", "summarizer": "canned" },
     "kokoro": { "summarizer": "haiku" },
     "say-default": { "summarizer": "canned" }
   }
 }
 ```
+
+Phonon uses `canned` so a Notification is spoken in about 0.3 s. `haiku` reads the
+transcript and says what the session wants, but costs 4-6 s per Notification; set
+`"summarizer": "haiku"` on the phonon tier to bring it back.
 
 - **elevenlabs / say-default** → `canned` summarizer renders `<session>-<window> - <event-phrase>` (or raw message text if one was injected). Quota-safe, no LLM calls.
 - **kokoro** → `haiku` summarizer invokes `claude -p --model haiku` with `disableAllHooks=true` from `cwd=/tmp`. It reads the last assistant turn from `transcript_path` and produces `<session>-<window> - <one-or-two-sentence summary>`. Falls back to `canned` on timeout / empty / error.
