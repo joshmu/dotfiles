@@ -127,8 +127,10 @@ main() {
   "$SCRIPT_DIR/providers/phonon.py" "ready" >/dev/null 2>&1 || warn "phonon prime failed; kokoro stays the fallback"
 
   info "pre-building the Swift mute detectors (swiftrun.sh rebuilds them when the source changes)"
+  # Same path the hooks use (no "..") so the prebuilt binary is the one they run.
+  scripts_dir="$(cd "$SCRIPT_DIR/.." && pwd)"
   for det in mic-in-use webcam-in-use; do
-    "$SCRIPT_DIR/../swiftrun.sh" "$SCRIPT_DIR/../$det.swift" >/dev/null 2>&1 || true
+    "$scripts_dir/swiftrun.sh" "$scripts_dir/$det.swift" >/dev/null 2>&1 || true
   done
 
   info "setup complete"
