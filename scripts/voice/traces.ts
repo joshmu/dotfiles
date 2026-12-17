@@ -100,3 +100,52 @@ export function judgeTrace(tr: Trace, cfg: Readonly<EpConfig>): Judged {
   }
   return { ...base, ok: true, why: "" };
 }
+
+/** ep_trace.py's pad_floor: `ms` of floor chunks at `level` (else the median of
+ * the last 10), jittered deterministically, so a trace can reach its timeout. */
+export function padFloor(trace: number[], ms: number, level = 0): number[] {
+  const tail = trace.slice(-10).sort((a, b) => a - b);
+  const med = level || (tail.length ? (tail[Math.floor(tail.length / 2)] ?? 60) : 60);
+  let seed = 12345;
+  const out: number[] = [];
+  for (let i = 0; i < Math.floor(ms / CHUNK_MS); i++) {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    out.push(Math.max(1, Math.trunc(med * (0.8 + (0.4 * (seed % 1000)) / 1000))));
+  }
+  return out;
+}
+
+export interface AutoLabel {
+  speech: { start: number; stop: number };
+  expect: string;
+  threshold: number;
+}
+
+/** A label for a prompted one-utterance clip, from its own levels: speech is the
+ * span of runs of 2+ chunks above floor + 12% of the floor-to-peak gap (at least
+ * 3x the floor). END is expected `hang` after it, with room for the endpointer's
+ * lower release threshold holding a decaying tail a little longer. Null when the
+ * clip has no such run. */
+export function autoLabel(rms: number[], hangMs: number): AutoLabel | null {
+  if (rms.length < 4) return null;
+  const sorted = [...rms].sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.1)] ?? 0;
+  const peak = sorted[Math.floor(sorted.length * 0.98)] ?? 0;
+  const threshold = Math.max(Math.round(floor + 0.12 * (peak - floor)), floor * 3, 1);
+  let first = -1;
+  let last = -1;
+  for (let i = 0; i + 1 < rms.length; i++) {
+    if ((rms[i] ?? 0) > threshold && (rms[i + 1] ?? 0) > threshold) {
+      if (first < 0) first = i;
+      last = i + 1;
+    }
+  }
+  if (first < 0) return null;
+  const start = first * CHUNK_MS;
+  const stop = (last + 1) * CHUNK_MS;
+  return {
+    speech: { start, stop },
+    expect: `end@${stop + hangMs - 2 * CHUNK_MS}..${stop + hangMs + 400}`,
+    threshold,
+  };
+}

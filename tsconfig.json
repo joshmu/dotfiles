@@ -9,5 +9,5 @@
     "skipLibCheck": true
   },
   "include": ["scripts/**/*.ts"],
-  "exclude": ["**/node_modules", "scripts/bitbucket/**", "scripts/tmux-fzf-sessions/**"]
+  "exclude": ["**/node_modules", "scripts/bitbucket/**", "scripts/tmux-fzf-sessions/**", "scripts/voice/test/tcc-probe-mod/**"]
 }

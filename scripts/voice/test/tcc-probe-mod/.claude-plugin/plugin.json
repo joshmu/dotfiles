@@ -1,0 +1,1 @@
+{ "name": "voice-tcc-probe", "version": "0.1.0", "description": "One-off check: can a child of this session read the microphone (3 s of loudness numbers, no audio kept)" }
