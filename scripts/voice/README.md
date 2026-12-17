@@ -10,20 +10,43 @@ protocol. It knows nothing about the session it serves.
 | `ep-config.ts` | The Mac config: the device timings, with `abs_on` / `abs_off` from the MacBook mic traces |
 | `capture.ts` | ffmpeg avfoundation capture (16 kHz s16le mono, 1280-byte chunks), WAV input, `rms()`, the all-zero (permission denied) probe |
 | `traces.ts` | The `.rms` trace format, the label check, auto labels, floor padding |
-| `voiced.ts` | The sidecar. So far: `--measure <s>` prints an `.rms` trace of the input |
+| `voiced.ts` | The sidecar: the NDJSON loop (below), the mic lock, the miss rule; `--measure <s>` prints an `.rms` trace of the input |
+| `protocol.ts` | Commands, events, the line splitter, the short-answer list |
+| `playback.ts` | ffplay under the shared TTS lock, the `file:` and `null` sinks, the real and fast clocks |
+| `bridge.ts` | Loads STT, TTS and `speakable()` from the Mosaico bridge by path; refuses `say` |
 | `measure-session.ts` | The guided ~4 minute measuring run at the desk (numbers only, no audio kept) |
 | `sweep.ts` | Replays the `macbook-*.rms` traces over `abs_on` 100-1500 and `abs_off` 60-400 and picks the thresholds |
 | `test/ep_run.c` | The C endpointer as a test oracle (built with clang by `endpointer.test.ts`) |
+| `test/make-fixtures.ts`, `test/fixtures/` | Spoken test clips rendered by the Phonon worker (never `say`), trimmed; `conversation()` splices them with room noise |
 | `test/tcc-probe-mod/` | A one-command mod that reads 3 s of mic loudness through `$.process.open` (the permission check for a session's child) |
+
+## The loop
+
+`bun voiced.ts` takes one JSON command per line on stdin and writes one event per line on stdout (types in `protocol.ts`; logs on stderr).
+
+| Command | Effect |
+|---|---|
+| `{"cmd":"listen","busy":false}` | Arm a fresh endpointer. `busy:true` while the session works: silence never ends the mode, misses don't count. While armed it only updates `busy` |
+| `{"cmd":"hold","why":"typing"}` | Read the mic, judge nothing |
+| `{"cmd":"speak","id":"t1","text":"...","after":"listen"\|"hold"}` | `speakable()` (whole reply, 600 chars), Phonon stream, play, 300 ms guard, then arm or hold |
+| `{"cmd":"stop"}` | Cut the speech (`spoken cut:true`), arm at once |
+| `{"cmd":"quit"}` | Release everything, `exit quit`. EOF on stdin is `exit eof` |
+
+Events: `ready`, `state` (armed, hearing, transcribing, held, speaking), `level` (about 8/s while judging), `utterance`, `miss` (`counted:false` while busy), `speaking`, `spoken` (with `heard`, the last whole sentence heard, estimated at 70 ms a character), `error`, `exit` (`no_speech`, `misses`, `quit`, `busy` with `owner`, `mic_silent`, `eof`, `input_end`, `error`).
+
+Rules: half duplex (nothing judged while speaking or for 300 ms after); a miss is an empty transcript or one word not on the short list (yes, no, okay, ok, sure, thanks, go ahead, stop), two in a row end the mode; no spoken exit phrases; voiced holds itself after each utterance until told to listen. One mic owner: `~/.claude/.toggles/converse-active` (`VOICED_LOCK`), `O_EXCL`, a dead owner's file taken over, removed on every exit path.
 
 ## Test seams
 
 - `--input mic[:<device>] | <file.wav>` (`VOICED_INPUT`): the default is `mic:MacBook Pro Microphone`, by name, because AirPods also list as an input.
 - `--clock real | fast` (`VOICED_CLOCK`): `fast` reads a file as quickly as it is pulled.
 - `--ep abs_on=..,hang_ms=..` (`VOICED_EP`): endpointer overrides by their C field names.
+- `--sink speaker | null | file:<dir>` (`VOICED_SINK`): `file:` writes `<id>.wav` of what was heard; both hold each clip for its length on the clock.
+- `--trace <file.jsonl>` (`VOICED_TRACE`): every judged chunk's RMS and every event, plus a closing summary (`duplex_overlap`, per-turn `speech_ms`, `ep_ms`, `stt_ms`, `turn_ms`, `first_sound_ms`). Text is redacted unless `--trace-text`.
+- `VOICED_TTS=phonon|kokoro|fixture|silence`, `VOICED_STT=fixture` + `VOICED_STT_FIXTURE` (one transcript per line), `VOICED_LOCK`.
 - `VOICED_HUB_DIR`, `VOICED_EP_TRACES`, `VOICED_BRIDGE_DIR`: where the hub checkout, its device traces and the bridge live.
 
-`bun test scripts/voice` runs the C oracle (tuple equality on the 19 device traces and 500 seeded random sequences), the trace labels, the synthetic endpointer cases, capture, `--measure` and a fast run of the guided session on a synthetic fixture. Tests that need the hub checkout or clang skip without them.
+`bun test scripts/voice` runs the loop on spliced fixtures (fast clock, file sink, real Handy STT where the words matter: a 3-turn conversation with a 600 ms pause, `yes`/`stop` as turns, max at 15 s, a cut reply, misses, busy listening, mic_silent, the lock, `say` refused, a text-free trace), the C oracle (tuple equality on the 19 device traces and 500 seeded random sequences), the trace labels, the synthetic endpointer cases, capture, `--measure` and a fast run of the guided session on a synthetic fixture. Tests that need the hub checkout or clang skip without them.
 
 ## Mac thresholds
 

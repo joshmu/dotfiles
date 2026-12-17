@@ -82,10 +82,4 @@ describe("--measure", () => {
     expect(r.code).toBe(1);
     expect(JSON.parse(r.out)).toMatchObject({ ev: "error", where: "capture" });
   });
-
-  test("without --measure it says the loop is not built yet", () => {
-    const r = run("--input", "x.wav");
-    expect(r.code).toBe(2);
-    expect(JSON.parse(r.out)).toMatchObject({ ev: "error", where: "config" });
-  });
 });
