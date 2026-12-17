@@ -15,9 +15,10 @@
 // --clock fast replace the mic for tests; --yes skips the Enter prompts;
 // VOICED_SINK=null skips playback (the tail is then just more room).
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { bridgeDir } from "./bridge";
 import { CHUNK_MS } from "./endpointer";
 import { MAC_DEFAULTS } from "./ep-config";
 import {
@@ -129,8 +130,7 @@ async function enter(a: Args, msg: string, rec?: Recorder): Promise<void> {
 }
 
 async function renderReply(dir: string): Promise<string | null> {
-  const bridge =
-    process.env.VOICED_BRIDGE_DIR ?? join(homedir(), "code/mosaico/projects/hub/bridge");
+  const bridge = bridgeDir();
   const mod = join(bridge, "tts.ts");
   if (!existsSync(mod)) {
     say(`(no ${mod}: the tail step runs without a reply)`);

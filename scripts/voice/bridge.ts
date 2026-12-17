@@ -11,8 +11,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+// The hub checkout when it exists (personal Mac), else the installed copy that
+// Macs without the hub repo carry (~/.local/share/mosaico/bridge).
+const REPO_BRIDGE = join(homedir(), "code/mosaico/projects/hub/bridge");
+const INSTALLED_BRIDGE = join(homedir(), ".local/share/mosaico/bridge");
+
 export const bridgeDir = (env: Record<string, string | undefined> = process.env) =>
-  env.VOICED_BRIDGE_DIR || join(homedir(), "code/mosaico/projects/hub/bridge");
+  env.VOICED_BRIDGE_DIR ||
+  (existsSync(join(REPO_BRIDGE, "stt.ts")) || !existsSync(join(INSTALLED_BRIDGE, "stt.ts"))
+    ? REPO_BRIDGE
+    : INSTALLED_BRIDGE);
 
 export const TTS_ENGINES = ["phonon", "kokoro", "fixture", "silence"] as const;
 export type TtsEngine = (typeof TTS_ENGINES)[number];
