@@ -1,38 +1,24 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { CHUNK_MS, DEVICE_DEFAULTS, Endpointer, type EpConfig, type EpResult } from "./endpointer";
 import { MAC_DEFAULTS } from "./ep-config";
 import { parseTrace, judgeTrace } from "./traces";
 
-// The Mosaico hub checkout holds the C original and the device traces. On a
-// machine without it (CI), only the synthetic cases and the local Mac traces run.
-const HUB = process.env.VOICED_HUB_DIR ?? join(homedir(), "code/mosaico/projects/hub");
-const APP_SHELL = join(HUB, "components/app_shell");
-const DEVICE_TRACES = process.env.VOICED_EP_TRACES ?? join(APP_SHELL, "test/ep_traces");
+// The device's labelled traces (test/device_traces) and the Mac's (test/ep_traces).
+// test/ep_oracle.json is the frozen output of the device firmware's C endpointer
+// (hub_endpoint.c, fed one sequence per line by a small clang harness) on the
+// device traces, 500 seeded random sequences and the Mac traces: the tuples
+// endpointer.ts must reproduce.
+const DEVICE_TRACES = join(import.meta.dir, "test/device_traces");
 const MAC_TRACES = join(import.meta.dir, "test/ep_traces");
-const hasHub = existsSync(join(APP_SHELL, "hub_endpoint.c")) && existsSync(DEVICE_TRACES);
-const hasClang = spawnSync("sh", ["-c", "command -v clang"]).status === 0;
+const ORACLE = JSON.parse(readFileSync(join(import.meta.dir, "test/ep_oracle.json"), "utf8")) as {
+  device: Record<string, string>;
+  random: string[];
+  mac: Record<string, string>;
+};
 
-const ORDER: (keyof EpConfig)[] = [
-  "warmupMs",
-  "onsetMs",
-  "minVoicedMs",
-  "hangMs",
-  "noSpeechMs",
-  "maxMs",
-  "prefixMs",
-  "keepTailMs",
-  "onX10",
-  "offX10",
-  "absOn",
-  "absOff",
-  "riseShift",
-];
-
-/** Feeds until a result (one listen), as ep_run.c does, and prints the same tuple. */
+/** Feeds until a result (one listen), as the C harness did, and gives the same tuple. */
 function tsTuple(seq: number[], cfg: Readonly<EpConfig> = DEVICE_DEFAULTS): string {
   const ep = new Endpointer(cfg);
   let r: EpResult = "more";
@@ -103,64 +89,39 @@ function randomCase(r: () => number): { cfg: EpConfig | null; seq: number[] } {
   return { cfg, seq };
 }
 
-describe.skipIf(!hasHub || !hasClang)("oracle: the C endpointer", () => {
-  let dir = "";
-  let bin = "";
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "ep-run-"));
-    bin = join(dir, "ep_run");
-    const cc = spawnSync("clang", [
-      "-std=c11",
-      "-O1",
-      "-I",
-      join(APP_SHELL, "include"),
-      join(import.meta.dir, "test/ep_run.c"),
-      join(APP_SHELL, "hub_endpoint.c"),
-      "-o",
-      bin,
-    ]);
-    if (cc.status !== 0) throw new Error(`clang failed: ${cc.stderr}`);
-  });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  const oracle = (lines: string[]) => {
-    const out = spawnSync(bin, [], { input: lines.join("\n") + "\n", maxBuffer: 64 << 20 });
-    if (out.status !== 0) throw new Error(`ep_run failed: ${out.stderr}`);
-    return out.stdout.toString().trimEnd().split("\n");
-  };
-  const cfgPrefix = (cfg: EpConfig | null) =>
-    cfg ? `cfg ${ORDER.map((k) => cfg[k]).join(" ")}; ` : "";
+describe("oracle: the C endpointer's frozen tuples", () => {
+  const traces = (dir: string, files: string[]) =>
+    files.map((f) => parseTrace(readFileSync(join(dir, f), "utf8")).rms);
 
   test("every device trace gives the same tuple", () => {
-    const files = readdirSync(DEVICE_TRACES).filter((f) => f.endsWith(".rms"));
+    const files = Object.keys(ORACLE.device);
     expect(files.length).toBeGreaterThanOrEqual(19);
-    const seqs = files.map((f) => parseTrace(readFileSync(join(DEVICE_TRACES, f), "utf8")).rms);
-    const c = oracle(seqs.map((s) => s.join(" ")));
-    seqs.forEach((s, i) => expect(`${files[i]} ${tsTuple(s)}`).toBe(`${files[i]} ${c[i]}`));
+    traces(DEVICE_TRACES, files).forEach((s, i) =>
+      expect(`${files[i]} ${tsTuple(s)}`).toBe(`${files[i]} ${ORACLE.device[files[i]!]}`),
+    );
   });
 
   test("500 seeded random sequences give the same tuple", () => {
     const r = rng(20261217);
     const cases = Array.from({ length: 500 }, () => randomCase(r));
-    const c = oracle(cases.map((k) => cfgPrefix(k.cfg) + k.seq.join(" ")));
+    expect(ORACLE.random.length).toBe(500);
     const results = new Set<string>();
     cases.forEach((k, i) => {
       const ts = tsTuple(k.seq, k.cfg ?? DEVICE_DEFAULTS);
       results.add(ts.split(" ")[0] ?? "");
-      expect(`#${i} ${ts}`).toBe(`#${i} ${c[i]}`);
+      expect(`#${i} ${ts}`).toBe(`#${i} ${ORACLE.random[i]}`);
     });
     // The mix reaches every result, so parity is not only on one path.
     expect([...results].sort()).toEqual(["end", "max", "more", "none"]);
   });
 
   test("the Mac traces give the same tuple under the Mac config", () => {
-    if (!existsSync(MAC_TRACES)) return;
-    const files = readdirSync(MAC_TRACES).filter((f) => f.endsWith(".rms"));
-    if (!files.length) return;
-    const seqs = files.map((f) => parseTrace(readFileSync(join(MAC_TRACES, f), "utf8")).rms);
-    const c = oracle(seqs.map((s) => cfgPrefix(MAC_DEFAULTS) + s.join(" ")));
-    seqs.forEach((s, i) =>
-      expect(`${files[i]} ${tsTuple(s, MAC_DEFAULTS)}`).toBe(`${files[i]} ${c[i]}`),
+    // A re-measured trace has no frozen tuple; the label check below still covers it.
+    const files = Object.keys(ORACLE.mac).filter((f) => existsSync(join(MAC_TRACES, f)));
+    traces(MAC_TRACES, files).forEach((s, i) =>
+      expect(`${files[i]} ${tsTuple(s, MAC_DEFAULTS)}`).toBe(
+        `${files[i]} ${ORACLE.mac[files[i]!]}`,
+      ),
     );
   });
 });
@@ -171,7 +132,7 @@ function labelRows(dir: string, cfg: Readonly<EpConfig>) {
     .map((f) => ({ file: f, ...judgeTrace(parseTrace(readFileSync(join(dir, f), "utf8")), cfg) }));
 }
 
-describe.skipIf(!hasHub)("labels: device traces under the device config", () => {
+describe("labels: device traces under the device config", () => {
   test("each trace meets its # expect header (xfail rows reported)", () => {
     const rows = labelRows(DEVICE_TRACES, DEVICE_DEFAULTS);
     for (const row of rows) {
@@ -196,7 +157,7 @@ describe("labels: Mac traces under the Mac config", () => {
   });
 });
 
-// Ported from components/app_shell/test/test_hub_endpoint.c, with its LCG so the
+// Ported from the firmware's test_hub_endpoint.c, with its LCG so the
 // levels match the C run.
 describe("synthetic cases", () => {
   let lcg = 1;

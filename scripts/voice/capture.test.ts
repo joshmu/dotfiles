@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -15,9 +15,17 @@ import {
 } from "./capture";
 import { Pcm } from "./test/synth";
 
-const HUB = process.env.VOICED_HUB_DIR ?? join(homedir(), "code/mosaico/projects/hub");
-const Q1 = join(HUB, "bridge/fixtures/conv/q1.wav");
-const EP_TRACE = join(HUB, "scripts/ep_trace.py");
+const Q1 = join(import.meta.dir, "test/fixtures/q1.wav");
+// The device trace tool's 40 ms RMS (integer sqrt of the mean square of 640
+// samples, partial tail dropped), as an independent reference for rms().
+const PY_RMS = `
+import math, struct, sys, wave
+with wave.open(sys.argv[1]) as w:
+    d = w.readframes(w.getnframes())
+s = struct.unpack(f"<{len(d) // 2}h", d)
+print(" ".join(str(int(math.sqrt(sum(x * x for x in s[i:i + 640]) / 640))) for i in range(0, len(s) - 639, 640)))
+`;
+const hasPython = spawnSync("sh", ["-c", "command -v python3"]).status === 0;
 
 let dir = "";
 beforeAll(() => {
@@ -59,10 +67,10 @@ describe("rms and chunks", () => {
     expect(() => wavPcm(new Uint8Array(20), "x")).toThrow(/RIFF/);
   });
 
-  test.skipIf(!existsSync(Q1) || !existsSync(EP_TRACE))(
-    "matches the device trace tool on a bridge fixture",
+  test.skipIf(!existsSync(Q1) || !hasPython)(
+    "matches the device trace tool's RMS on a spoken fixture",
     async () => {
-      const py = spawnSync("python3", [EP_TRACE, "rms", Q1])
+      const py = spawnSync("python3", ["-c", PY_RMS, Q1])
         .stdout.toString()
         .trim()
         .split(" ")

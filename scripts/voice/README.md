@@ -1,22 +1,27 @@
 # voice
 
 The audio side of a hands-free voice loop with an agent session: mic capture,
-an energy endpointer, and (next) STT, TTS and playback behind an NDJSON
-protocol. It knows nothing about the session it serves.
+an energy endpointer, STT, TTS and playback behind an NDJSON protocol. It knows
+nothing about the session it serves, and everything it runs lives in this
+folder: no other checkout is needed.
 
 | File | What it is |
 |---|---|
-| `endpointer.ts` | Line-for-line port of the Mosaico hub's `hub_endpoint.c` (40 ms chunks, onset / hang / no-speech / cap) |
+| `endpointer.ts` | Line-for-line port of the voice device firmware's C endpointer, `hub_endpoint.c` (40 ms chunks, onset / hang / no-speech / cap) |
 | `ep-config.ts` | The Mac config: the device timings, with `abs_on` / `abs_off` from the MacBook mic traces |
 | `capture.ts` | ffmpeg avfoundation capture (16 kHz s16le mono, 1280-byte chunks), WAV input, `rms()`, the all-zero (permission denied) probe |
 | `traces.ts` | The `.rms` trace format, the label check, auto labels, floor padding |
 | `voiced.ts` | The sidecar: the NDJSON loop (below), the mic lock, the miss rule; `--measure <s>` prints an `.rms` trace of the input |
 | `protocol.ts` | Commands, events, the line splitter, the short-answer list |
 | `playback.ts` | ffplay under the shared TTS lock, the `file:` and `null` sinks, the real and fast clocks |
-| `bridge.ts` | Loads STT, TTS and `speakable()` from the Mosaico bridge by path; refuses `say` |
+| `engines/index.ts` | Picks the engines for the environment (fixture STT for tests); refuses `say` |
+| `engines/stt.ts` | Speech to text for one utterance: Handy's headless CLI (Parakeet), then `whisper-cli` |
+| `engines/tts.ts`, `engines/tts_worker.py` | The warm TTS worker (Phonon 31m, voice Harper; Kokoro as the alternative), streamed as 16 kHz PCM |
+| `engines/speech-text.ts` | `speakable()`: what a reply sounds like (markdown, code and URLs stripped, 600 characters) |
 | `measure-session.ts` | The guided ~4 minute measuring run at the desk (numbers only, no audio kept) |
 | `sweep.ts` | Replays the `macbook-*.rms` traces over `abs_on` 100-1500 and `abs_off` 60-400 and picks the thresholds |
-| `test/ep_run.c` | The C endpointer as a test oracle (built with clang by `endpointer.test.ts`) |
+| `test/ep_oracle.json` | The C endpointer's frozen output on the device traces, 500 seeded random sequences and the Mac traces: the oracle `endpointer.test.ts` checks against |
+| `test/device_traces/` | The device's labelled `.rms` traces (desk speech, room, far speaker) |
 | `test/make-fixtures.ts`, `test/fixtures/` | Spoken test clips rendered by the Phonon worker (never `say`), trimmed; `conversation()` splices them with room noise |
 | `test/tcc-probe-mod/` | A one-command mod that reads 3 s of mic loudness through `$.process.open` (the permission check for a session's child) |
 
@@ -44,9 +49,17 @@ Rules: half duplex (nothing judged while speaking or for 300 ms after); a miss i
 - `--sink speaker | null | file:<dir>` (`VOICED_SINK`): `file:` writes `<id>.wav` of what was heard; both hold each clip for its length on the clock.
 - `--trace <file.jsonl>` (`VOICED_TRACE`): every judged chunk's RMS and every event, plus a closing summary (`duplex_overlap`, per-turn `speech_ms`, `ep_ms`, `stt_ms`, `turn_ms`, `first_sound_ms`). Text is redacted unless `--trace-text`.
 - `VOICED_TTS=phonon|kokoro|fixture|silence`, `VOICED_STT=fixture` + `VOICED_STT_FIXTURE` (one transcript per line), `VOICED_LOCK`.
-- `VOICED_HUB_DIR`, `VOICED_EP_TRACES`, `VOICED_BRIDGE_DIR`: where the hub checkout, its device traces and the bridge live.
+- `VOICED_TTS_FAKE=slow:<ms>|sentence:<ms>|fail|failmid|hang` wraps the TTS engine; `VOICED_TTS_VOICE`, `VOICED_TTS_WORKER`, `VOICED_TTS_FIXTURE`, `VOICED_TTS_TIMEOUT_MS` tune it.
+- `VOICED_HANDY_BIN`, `VOICED_WHISPER_BIN`, `VOICED_WHISPER_MODEL`: where the STT engines live.
 
-`bun test scripts/voice` runs the loop on spliced fixtures (fast clock, file sink, real Handy STT where the words matter: a 3-turn conversation with a 600 ms pause, `yes`/`stop` as turns, max at 15 s, a cut reply, misses, busy listening, mic_silent, the lock, `say` refused, a text-free trace), the C oracle (tuple equality on the 19 device traces and 500 seeded random sequences), the trace labels, the synthetic endpointer cases, capture, `--measure` and a fast run of the guided session on a synthetic fixture. Tests that need the hub checkout or clang skip without them.
+`bun test scripts/voice` runs the loop on spliced fixtures (fast clock, file sink, real Handy STT where the words matter: a 3-turn conversation with a 600 ms pause, `yes`/`stop` as turns, max at 15 s, a cut reply, misses, busy listening, mic_silent, the lock, `say` refused, a text-free trace), the C oracle (tuple equality with its frozen output on the 19 device traces, 500 seeded random sequences and the Mac traces), the trace labels, the synthetic endpointer cases, capture, `--measure` and a fast run of the guided session on a synthetic fixture. Tests that need Handy skip without it.
+
+## Needs on a Mac
+
+- [Handy](https://handy.computer) at `/Applications/Handy.app` (its Parakeet model downloaded), or `whisper-cli` plus a ggml model, for STT.
+- `ffmpeg` and `ffplay` (Homebrew `ffmpeg`) for the mic and playback.
+- `uv`: `tts_worker.py` is a uv script, so the first reply installs its Python packages and Phonon fetches its model.
+- Microphone permission for the terminal app that runs Claude Code; all-zero input exits `mic_silent`.
 
 ## Mac thresholds
 

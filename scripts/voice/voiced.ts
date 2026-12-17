@@ -11,7 +11,7 @@
 //
 // Every flag is also an env var: VOICED_INPUT, VOICED_SINK, VOICED_CLOCK,
 // VOICED_TRACE, VOICED_TRACE_TEXT=1, VOICED_EP, VOICED_OWNER. Others:
-// VOICED_TTS, VOICED_STT(_FIXTURE), VOICED_BRIDGE_DIR (bridge.ts), VOICED_LOCK
+// VOICED_TTS, VOICED_STT(_FIXTURE), VOICED_LOCK
 // (the lock file, default ~/.claude/.toggles/converse-active).
 import {
   appendFileSync,
@@ -36,7 +36,7 @@ import {
   type Capture,
   type Clock as ClockKind,
 } from "./capture";
-import { ConfigError, loadEngines, type Engines } from "./bridge";
+import { ConfigError, loadEngines, type Engines } from "./engines";
 import { fastClock, parseSink, realClock, type Clock, type Sink } from "./playback";
 import {
   encode,

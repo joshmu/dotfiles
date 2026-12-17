@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Renders the spoken test clips with the Phonon worker (the bridge's tts.ts,
+// Renders the spoken test clips with the Phonon worker (engines/tts.ts,
 // voice Harper), never macOS `say`, and writes them as 16 kHz mono WAVs to
 // test/fixtures/. The conversation fixtures the tests play are spliced from
 // these clips at test time (conversation()), so only the short clips are kept.
@@ -8,8 +8,8 @@
 //   bun test/make-fixtures.ts --force    render them all again
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bridgeDir } from "../bridge";
 import { wavHeader, wavPcm } from "../capture";
+import { synthesize } from "../engines/tts";
 import { Pcm } from "./synth";
 
 export const FIXTURES = join(import.meta.dir, "fixtures");
@@ -62,15 +62,12 @@ export const haveFixtures = () => Object.keys(CLIPS).every((c) => existsSync(cli
 
 async function main() {
   const force = process.argv.includes("--force");
-  process.env.BRIDGE_TTS = "phonon";
-  const tts = (await import(join(bridgeDir(), "tts.ts"))) as {
-    synthesize(text: string, out: string, signal: AbortSignal): Promise<{ ms: number }>;
-  };
+  process.env.VOICED_TTS = "phonon";
   mkdirSync(FIXTURES, { recursive: true });
   for (const [name, text] of Object.entries(CLIPS)) {
     const out = clipPath(name as Clip);
     if (existsSync(out) && !force) continue;
-    const r = await tts.synthesize(text, out, AbortSignal.timeout(120_000));
+    const r = await synthesize(text, out, AbortSignal.timeout(120_000));
     const pcm = trimSilence(wavPcm(new Uint8Array(readFileSync(out)), out));
     writeFileSync(out, Buffer.concat([wavHeader(pcm.length), pcm]));
     console.log(`${name}: ${r.ms} ms to render "${text}", ${pcm.length / 32} ms kept`);

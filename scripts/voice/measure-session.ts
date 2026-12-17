@@ -10,15 +10,14 @@
 //
 //   bun measure-session.ts [--out <dir>] [--input mic[:<device>]|<file.wav>] [--clock real|fast] [--yes]
 //
-// The reply is rendered by the Phonon worker (the bridge's tts.ts) before the
+// The reply is rendered by the Phonon worker (engines/tts.ts) before the
 // mic opens and played with ffplay under the shared TTS lock. --input and
 // --clock fast replace the mic for tests; --yes skips the Enter prompts;
 // VOICED_SINK=null skips playback (the tail is then just more room).
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { bridgeDir } from "./bridge";
 import { CHUNK_MS } from "./endpointer";
 import { MAC_DEFAULTS } from "./ep-config";
 import {
@@ -29,6 +28,7 @@ import {
   type Capture,
   type Clock,
 } from "./capture";
+import { synthesize } from "./engines/tts";
 import { autoLabel, formatTrace, padFloor } from "./traces";
 import { loadTraces, sweep, table } from "./sweep";
 
@@ -129,19 +129,10 @@ async function enter(a: Args, msg: string, rec?: Recorder): Promise<void> {
   rec?.flush();
 }
 
-async function renderReply(dir: string): Promise<string | null> {
-  const bridge = bridgeDir();
-  const mod = join(bridge, "tts.ts");
-  if (!existsSync(mod)) {
-    say(`(no ${mod}: the tail step runs without a reply)`);
-    return null;
-  }
-  process.env.BRIDGE_TTS = "phonon";
-  const tts = (await import(mod)) as {
-    synthesize: (text: string, out: string, signal: AbortSignal) => Promise<unknown>;
-  };
+async function renderReply(dir: string): Promise<string> {
+  process.env.VOICED_TTS = "phonon";
   const out = join(dir, "reply.wav");
-  await tts.synthesize(REPLY, out, new AbortController().signal);
+  await synthesize(REPLY, out, new AbortController().signal);
   return out;
 }
 

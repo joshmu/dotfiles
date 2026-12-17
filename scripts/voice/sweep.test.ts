@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { sweep, table, type NamedTrace } from "./sweep";
 import { autoLabel, formatTrace, judgeTrace, padFloor, parseTrace } from "./traces";
 import { MAC_DEFAULTS } from "./ep-config";
 import { CHUNK_MS } from "./endpointer";
+import { clipPath, haveFixtures } from "./test/make-fixtures";
 import { Pcm } from "./test/synth";
 
 const level = (n: number, v: number) => Array.from({ length: n }, (_, i) => v + (i % 3));
@@ -91,9 +92,8 @@ describe("sweep", () => {
 
 // The whole guided run on a synthetic fixture laid out on the session's own
 // schedule: fast clock, no prompts, no playback.
-const HUB = process.env.VOICED_HUB_DIR ?? join(homedir(), "code/mosaico/projects/hub");
-const CONV = join(HUB, "bridge/fixtures/conv");
-describe.skipIf(!existsSync(join(CONV, "q1.wav")))("measure-session (fast, file input)", () => {
+// The spoken clips are the Phonon-rendered test fixtures.
+describe.skipIf(!haveFixtures())("measure-session (fast, file input)", () => {
   let dir = "";
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "voice-session-"));
@@ -102,10 +102,13 @@ describe.skipIf(!existsSync(join(CONV, "q1.wav")))("measure-session (fast, file 
 
   test("writes labelled traces and picks thresholds", () => {
     const p = new Pcm(3).noise(3000, 25).noise(25000, 25);
-    const clips = ["q1.wav", "pause600.wav", "short.wav", "q2.wav", "q1.wav", "q2.wav"];
+    const clips = ["q1", "pause", "yes", "q2", "q1", "q2"] as const;
     for (const c of clips) {
       const start = p.ms;
-      p.noise(1600, 25).wav(join(CONV, c), 0.3);
+      p.noise(1600, 25);
+      if (c === "pause")
+        p.wav(clipPath("pause-a"), 0.3).noise(600, 25).wav(clipPath("pause-b"), 0.3);
+      else p.wav(clipPath(c), 0.3);
       p.noise(9000 - (p.ms - start), 25);
     }
     p.clicks(25000, 25, 350);

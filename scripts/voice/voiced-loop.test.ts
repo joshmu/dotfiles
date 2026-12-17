@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bridgeDir } from "./bridge";
 import { heardPrefix } from "./voiced";
 import { normalise, LineSplitter } from "./protocol";
 import { clipPath, conversation, haveFixtures } from "./test/make-fixtures";
@@ -22,8 +21,7 @@ import { Pcm } from "./test/synth";
 
 const VOICED = join(import.meta.dir, "voiced.ts");
 const HANDY = "/Applications/Handy.app/Contents/MacOS/handy";
-const hasBridge = existsSync(join(bridgeDir(), "speech-text.ts"));
-const hasHandy = existsSync(HANDY) && hasBridge && haveFixtures();
+const hasHandy = existsSync(HANDY) && haveFixtures();
 let dir = "";
 let n = 0;
 beforeAll(() => {
@@ -211,7 +209,7 @@ describe.skipIf(!hasHandy)("V1 with real STT", () => {
   }, 30_000);
 });
 
-describe.skipIf(!hasBridge || !haveFixtures())("V1 with fixture STT", () => {
+describe.skipIf(!haveFixtures())("V1 with fixture STT", () => {
   test("16 s of speech ends at max, 15 s after the onset", async () => {
     const input = wav("long.wav", conversation(["write", "write", "write", "write", 16000]));
     const r = new Run(
@@ -228,7 +226,7 @@ describe.skipIf(!hasBridge || !haveFixtures())("V1 with fixture STT", () => {
   test("stop mid-speak: spoken cut, armed at once, the WAV truncated", async () => {
     const input = wav("room.wav", new Pcm().noise(30_000, 20).bytes());
     const text = "One two three four. Five six seven eight. Nine ten eleven twelve. Done now.";
-    const r = new Run(input, { BRIDGE_TTS_FAKE: "sentence:250" }, (e, run) => {
+    const r = new Run(input, { VOICED_TTS_FAKE: "sentence:250" }, (e, run) => {
       if (e.ev === "ready") run.send({ cmd: "speak", id: "s1", text });
       if (e.ev === "speaking") setTimeout(() => run.send({ cmd: "stop" }), 400);
       if (e.ev === "spoken") run.send({ cmd: "quit" });
@@ -392,10 +390,10 @@ describe("protocol", () => {
   });
 });
 
-describe.skipIf(!hasBridge || !haveFixtures())("commands while speaking", () => {
+describe.skipIf(!haveFixtures())("commands while speaking", () => {
   test("a hold or listen sent while speaking replaces the speak's after", async () => {
     const input = wav("room-s.wav", new Pcm().noise(30_000, 20).bytes());
-    const r = new Run(input, { BRIDGE_TTS_FAKE: "sentence:150" }, (e, run) => {
+    const r = new Run(input, { VOICED_TTS_FAKE: "sentence:150" }, (e, run) => {
       if (e.ev === "ready")
         run.send({ cmd: "speak", id: "w", text: "Needs you. At the keyboard.", after: "hold" });
       if (e.ev === "speaking") run.send({ cmd: "listen", busy: true });
