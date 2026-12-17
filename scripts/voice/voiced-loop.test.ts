@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heardPrefix } from "./voiced";
 import { normalise, LineSplitter } from "./protocol";
-import { clipPath, conversation, haveFixtures } from "./test/make-fixtures";
+import { clipPath, conversation, haveFixtures, ROOM_RMS } from "./test/make-fixtures";
 import { Pcm } from "./test/synth";
 
 const VOICED = join(import.meta.dir, "voiced.ts");
@@ -70,6 +70,7 @@ class Run {
           ...process.env,
           VOICED_CLOCK: "fast",
           VOICED_TTS: "silence",
+          VOICED_BARGE: "off",
           VOICED_OWNER: `run-${id}`,
           ...env,
           VOICED_LOCK: this.lock,
@@ -214,6 +215,29 @@ describe.skipIf(!hasHandy)("V1 with real STT", () => {
     const off = new Run(input, {}, replier());
     await off.exited;
     expect(off.of("partial")).toEqual([]);
+  }, 60_000);
+
+  test("words over a reply cut it and are kept whole; loud noise does not cut it", async () => {
+    const reply = "This is a long reply that keeps going while Josh starts to talk. ".repeat(3);
+    const auto = (e: Ev, r: Run) => {
+      if (e.ev === "ready") r.send({ cmd: "speak", id: "t1", text: reply });
+      if (e.ev === "utterance" || (e.ev === "spoken" && !e.cut)) r.send({ cmd: "quit" });
+    };
+    // A real clock: the words are checked while the reply plays.
+    const run = (name: string, bytes: Uint8Array, barge: string) =>
+      new Run(wav(name, bytes), { VOICED_CLOCK: "real", VOICED_BARGE: barge }, auto);
+    const speech = conversation([1500, "write", 16000]);
+    const bursts = new Pcm(7).noise(1500, ROOM_RMS);
+    for (let i = 0; i < 6; i++) bursts.noise(400, 1300).noise(200, ROOM_RMS);
+    const talk = run("barge.wav", speech, "on");
+    const noise = run("barge-noise.wav", bursts.noise(16000, ROOM_RMS).bytes(), "on");
+    const off = run("barge-off.wav", speech, "off");
+    await Promise.all([talk.exited, noise.exited, off.exited]);
+    expect(talk.of("spoken")[0]?.cut).toBe(true);
+    expect(normalise(talk.of("utterance")[0]?.text ?? "")).toMatch(/^create a file.*hello/);
+    expect(Math.max(...noise.of("level").map((e) => e.rms))).toBeGreaterThan(1000);
+    expect(noise.of("spoken")[0]?.cut).toBe(false);
+    expect(off.of("spoken")[0]?.cut).toBe(false);
   }, 60_000);
 
   test("the gated-tool request transcribes", async () => {
@@ -399,6 +423,7 @@ describe("protocol", () => {
       id: "a",
       text: "x",
       after: "listen",
+      barge: true,
     });
     expect(() => parseCmd('{"cmd":"exitphrase"}')).toThrow(/unknown cmd/);
   });

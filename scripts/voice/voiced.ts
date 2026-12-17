@@ -26,6 +26,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CHUNK_MS, Endpointer, epToSnake, parseEpOverrides, type EpConfig } from "./endpointer";
+import { onHeadphones } from "./output";
 import { MAC_DEFAULTS } from "./ep-config";
 import {
   DEFAULT_DEVICE,
@@ -64,6 +65,8 @@ export interface Options {
   traceText: boolean;
   /** Re-transcribe the utterance so far while Josh talks and emit `partial` events. */
   partials: boolean;
+  /** Talking cuts a reply: `auto` only while it plays in headphones. */
+  barge: "auto" | "on" | "off";
   lock: string;
 }
 
@@ -76,6 +79,9 @@ export const MAX_MISSES = 2;
 export const MS_PER_CHAR = 70;
 /** How much new audio (ms) between partial transcripts. */
 export const PARTIAL_MS = 1000;
+/** Voiced time over a reply before it is checked for words, and the time between checks. */
+export const BARGE_MS = 280;
+export const BARGE_CHECK_MS = 200;
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined>): Options {
   const flags = new Map<string, string>();
@@ -104,10 +110,13 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     "trace",
     "trace-text",
     "partials",
+    "barge",
   ]);
   for (const k of flags.keys()) if (!known.has(k)) throw new Error(`unknown flag --${k}`);
   const clock = (flags.get("clock") ?? env.VOICED_CLOCK ?? "real") as ClockKind;
   if (clock !== "real" && clock !== "fast") throw new Error(`--clock must be real or fast`);
+  const barge = (flags.get("barge") ?? env.VOICED_BARGE ?? "auto") as Options["barge"];
+  if (!["auto", "on", "off"].includes(barge)) throw new Error(`--barge must be auto, on or off`);
   const m = flags.get("measure");
   const measure = m === undefined ? null : Number(m);
   if (measure !== null && !(measure > 0)) throw new Error(`--measure needs seconds > 0`);
@@ -122,6 +131,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     trace: flags.get("trace") || env.VOICED_TRACE || null,
     traceText: flags.has("trace-text") || env.VOICED_TRACE_TEXT === "1",
     partials: flags.has("partials") || env.VOICED_PARTIALS === "1",
+    barge,
     lock: env.VOICED_LOCK || DEFAULT_LOCK,
   };
 }
@@ -264,6 +274,10 @@ export class Voiced {
   private sttN = 0;
   private partialAt = 0;
   private partialBusy = false;
+  /** Judges the mic while a reply plays, when talking may cut it. */
+  private bargeEp: Endpointer | null = null;
+  private bargeAt = 0;
+  private bargeBusy = false;
   private exiting = false;
   private readonly probe = new SilenceProbe();
 
@@ -305,6 +319,71 @@ export class Voiced {
     return this.state === "armed" || this.state === "hearing";
   }
 
+  /** The mic is judged under the reply: headphones, and nothing has put listening on hold. */
+  private get bargeOpen(): boolean {
+    return (
+      this.state === "speaking" && this.bargeEp !== null && this.pendingAfter?.after !== "hold"
+    );
+  }
+
+  private async openBarge(ctl: AbortController): Promise<void> {
+    const { barge } = this.opts;
+    if (barge === "off" || (barge === "auto" && !(await onHeadphones()))) return;
+    if (this.speakCtl !== ctl || this.state !== "speaking") return;
+    this.newBargeEp();
+    for (const w of this.wakers.splice(0)) w();
+  }
+
+  private newBargeEp(): void {
+    this.bargeEp = new Endpointer(this.opts.ep);
+    this.bargeAt = 0;
+    this.buf = [];
+  }
+
+  private judgeBarge(c: Uint8Array): void {
+    const ep = this.bargeEp;
+    if (!ep) return;
+    const level = rms(c);
+    this.buf.push(c);
+    const r = ep.feed(level);
+    if (++this.judged % 3 === 0) this.emit({ ev: "level", rms: level, floor: ep.floor });
+    if (this.speakCtl?.signal.aborted) return;
+    if (r !== "more") return this.newBargeEp(); // no words in it, or 15 s of quiet: start over
+    if (!ep.onset || ep.voicedMs < BARGE_MS || this.bargeBusy) return;
+    if (ep.tMs - this.bargeAt < BARGE_CHECK_MS) return;
+    this.bargeAt = ep.tMs;
+    void this.checkBarge(ep);
+  }
+
+  /** Cuts the reply once the sound over it has words: typing and coughs are as loud as speech. */
+  private async checkBarge(ep: Endpointer): Promise<void> {
+    this.bargeBusy = true;
+    try {
+      const text = await this.soFar(ep);
+      if (this.bargeEp === ep && wordCount(text)) this.speakCtl?.abort();
+    } catch {
+      // Not heard as words: the reply plays on.
+    } finally {
+      this.bargeBusy = false;
+    }
+  }
+
+  private takeAfter(): { after: "listen" | "hold"; why?: string } | null {
+    const p = this.pendingAfter;
+    this.pendingAfter = null;
+    return p;
+  }
+
+  /** Listens after a reply. Speech that began under it carries on as the same utterance. */
+  private resume(): void {
+    const ep = this.bargeEp;
+    this.bargeEp = null;
+    if (!ep?.onset) return this.arm();
+    this.ep = ep;
+    this.partialAt = 0;
+    this.setState("hearing");
+  }
+
   private arm(): void {
     this.cap.flush(); // mic frames queued while not judging are stale
     this.ep = new Endpointer(this.opts.ep);
@@ -319,7 +398,7 @@ export class Voiced {
     const file = !this.opts.input.startsWith("mic");
     let n = 0;
     while (!this.exiting) {
-      if (file && !this.judging) {
+      if (file && !this.judging && !this.bargeOpen) {
         await new Promise<void>((r) => this.wakers.push(r));
         continue;
       }
@@ -331,6 +410,10 @@ export class Voiced {
         if (++n % 25 === 0) await new Promise((r) => setImmediate(r));
       }
       if (this.probe.feed(c) === true) return this.exit("mic_silent");
+      if (this.bargeOpen) {
+        this.judgeBarge(c);
+        continue;
+      }
       if (!this.judging) continue;
       if (this.state === "speaking" || this.clock.now() < this.guardUntil) this.overlap++;
       await this.judge(c);
@@ -363,22 +446,30 @@ export class Voiced {
     }
   }
 
-  /** The utterance so far, transcribed in the background; dropped once that utterance is over. */
-  private async partial(ep: Endpointer): Promise<void> {
-    this.partialBusy = true;
+  /** What `ep` has heard since its onset, transcribed. */
+  private async soFar(ep: Endpointer): Promise<string> {
     const pcm = Buffer.concat(this.buf.slice(ep.span().start / CHUNK_MS));
     const wav = join(tmpdir(), `voiced-${process.pid}-p${++this.sttN}.wav`);
     try {
       writeFileSync(wav, Buffer.concat([wavHeader(pcm.length), pcm]));
-      const text = (await this.engines.stt.transcribe(wav)).text.trim();
+      return (await this.engines.stt.transcribe(wav)).text.trim();
+    } finally {
+      try {
+        unlinkSync(wav);
+      } catch {}
+    }
+  }
+
+  /** A live preview of the utterance; dropped once that utterance is over. */
+  private async partial(ep: Endpointer): Promise<void> {
+    this.partialBusy = true;
+    try {
+      const text = await this.soFar(ep);
       if (text && this.ep === ep && !this.exiting) this.emit({ ev: "partial", text });
     } catch {
       // A partial is a preview: the final transcript reports its own errors.
     } finally {
       this.partialBusy = false;
-      try {
-        unlinkSync(wav);
-      } catch {}
     }
   }
 
@@ -452,7 +543,7 @@ export class Voiced {
         this.ep = null;
         return this.setState("held", cmd.why);
       case "speak":
-        void this.speak(cmd.id, cmd.text, cmd.after ?? "listen");
+        void this.speak(cmd.id, cmd.text, cmd.after ?? "listen", cmd.barge !== false);
         return;
       case "stop":
         if (this.state === "speaking") this.speakCtl?.abort();
@@ -462,7 +553,12 @@ export class Voiced {
     }
   }
 
-  private async speak(id: string, raw: string, after: "listen" | "hold"): Promise<void> {
+  private async speak(
+    id: string,
+    raw: string,
+    after: "listen" | "hold",
+    barge: boolean,
+  ): Promise<void> {
     // A speak while speaking cancels the earlier one.
     this.speakCtl?.abort();
     await this.speakDone;
@@ -479,7 +575,9 @@ export class Voiced {
     try {
       const text = this.engines.speakable(raw);
       this.ep = null;
+      this.bargeEp = null;
       this.setState("speaking");
+      if (barge) void this.openBarge(ctl);
       this.emit({ ev: "speaking", id, text });
       let cut = false;
       let first = 0;
@@ -506,22 +604,21 @@ export class Voiced {
       if (this.speakCtl !== ctl) return; // a newer speak took over
       this.speakCtl = null;
       if (cut) {
-        // Keyed barge-in: the speakers stopped; the endpointer's warm-up covers the tail.
-        this.busy = false;
-        return this.arm();
+        // Barge-in, keyed or spoken. A listen sent meanwhile (Claude still works) set busy itself.
+        if (this.takeAfter()?.after !== "listen") this.busy = false;
+        return this.resume();
       }
       if (text) {
         this.guardUntil = this.clock.now() + GUARD_MS;
         await this.clock.sleep(GUARD_MS).catch(() => {});
       }
       if (this.exiting || this.state !== "speaking") return;
-      const override = this.pendingAfter;
-      this.pendingAfter = null;
+      const override = this.takeAfter();
       const next: { after: "listen" | "hold"; why?: string } = override ?? { after };
       if (next.after === "hold") return this.setState("held", next.why ?? "spoken");
       // A reply's own "listen": the session is idle. A listen sent meanwhile set busy itself.
       if (!override) this.busy = false;
-      this.arm();
+      this.resume();
     } finally {
       done();
     }

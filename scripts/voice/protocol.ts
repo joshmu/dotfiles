@@ -12,8 +12,9 @@ export type Cmd =
   | { cmd: "listen"; busy?: boolean }
   /** Keep reading the mic but judge nothing. */
   | { cmd: "hold"; why: string }
-  /** speakable(text), stream TTS, play; then arm or stay held. Cancels an earlier speak. */
-  | { cmd: "speak"; id: string; text: string; after?: "listen" | "hold" }
+  /** speakable(text), stream TTS, play; then arm or stay held. Cancels an earlier speak.
+   * `barge: false`: talking never cuts this one, headphones or not. */
+  | { cmd: "speak"; id: string; text: string; after?: "listen" | "hold"; barge?: boolean }
   /** Keyed barge-in: cut the speech and arm. */
   | { cmd: "stop" }
   | { cmd: "quit" };
@@ -88,6 +89,7 @@ export function parseCmd(line: string): Cmd {
         id: typeof o.id === "string" ? o.id : "t",
         text: o.text,
         after: o.after === "hold" ? "hold" : "listen",
+        barge: o.barge !== false,
       };
     case "stop":
       return { cmd: "stop" };
