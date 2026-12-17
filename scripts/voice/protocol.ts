@@ -113,3 +113,16 @@ export const normalise = (t: string) =>
     .trim();
 
 export const wordCount = (t: string) => (normalise(t) ? normalise(t).split(" ").length : 0);
+
+/** What STT makes of a hum, a breath or a nod along: never an interruption. */
+const FILLERS = new Set(
+  "ah aha eh er erm hm hmm huh mhm mm mmm mmhmm oh ok okay right uh uhhuh um umm yeah yep yes yup".split(
+    " ",
+  ),
+);
+
+/** Words over a reply that cut it: two that aren't fillers, or a bare "stop" or "wait". */
+export function isInterruption(text: string): boolean {
+  const w = normalise(text).split(" ").filter(Boolean);
+  return w.includes("stop") || w.includes("wait") || w.filter((x) => !FILLERS.has(x)).length >= 2;
+}

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { isInterruption } from "./protocol";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,15 @@ const run = (...args: string[]) => {
   const r = spawnSync("bun", [VOICED, ...args], { env: { ...process.env, VOICED_INPUT: "" } });
   return { code: r.status, out: r.stdout.toString(), err: r.stderr.toString() };
 };
+
+describe("isInterruption", () => {
+  test("two real words, or stop or wait; hums and nods are not", () => {
+    for (const t of ["Can you", "Okay, so what", "Stop.", "wait", "uh wait"])
+      expect(isInterruption(t)).toBe(true);
+    for (const t of ["", "Mm.", "Yeah, okay.", "Mm-hmm.", "Uh, what?"])
+      expect(isInterruption(t)).toBe(false);
+  });
+});
 
 describe("parseArgs", () => {
   test("flags win over env; env fills the rest; --ep overrides the Mac config", () => {

@@ -41,6 +41,7 @@ import { ConfigError, loadEngines, type Engines } from "./engines";
 import { fastClock, parseSink, realClock, type Clock, type Sink } from "./playback";
 import {
   encode,
+  isInterruption,
   LineSplitter,
   normalise,
   parseCmd,
@@ -348,21 +349,21 @@ export class Voiced {
     const r = ep.feed(level);
     if (++this.judged % 3 === 0) this.emit({ ev: "level", rms: level, floor: ep.floor });
     if (this.speakCtl?.signal.aborted) return;
-    if (r !== "more") return this.newBargeEp(); // no words in it, or 15 s of quiet: start over
+    if (r !== "more") return this.newBargeEp(); // no interruption in it, or 15 s of quiet: start over
     if (!ep.onset || ep.voicedMs < BARGE_MS || this.bargeBusy) return;
     if (ep.tMs - this.bargeAt < BARGE_CHECK_MS) return;
     this.bargeAt = ep.tMs;
     void this.checkBarge(ep);
   }
 
-  /** Cuts the reply once the sound over it has words: typing and coughs are as loud as speech. */
+  /** Cuts the reply once the sound over it is an interruption: typing and coughs are as loud as speech. */
   private async checkBarge(ep: Endpointer): Promise<void> {
     this.bargeBusy = true;
     try {
       const text = await this.soFar(ep);
-      if (this.bargeEp === ep && wordCount(text)) this.speakCtl?.abort();
+      if (this.bargeEp === ep && isInterruption(text)) this.speakCtl?.abort();
     } catch {
-      // Not heard as words: the reply plays on.
+      // Not transcribed: the reply plays on.
     } finally {
       this.bargeBusy = false;
     }
