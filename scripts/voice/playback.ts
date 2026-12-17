@@ -160,6 +160,12 @@ function speakerSink(clock: Clock, lock: string): Sink {
         } catch {}
       };
       signal.addEventListener("abort", kill, { once: true });
+      // Killing ffplay closes its stdin under a pending write: EPIPE arrives as an
+      // 'error' event, which with no listener crashes voiced. A cut expects it.
+      let pipeErr: Error | null = null;
+      child.stdin?.on("error", (e) => {
+        if (!signal.aborted) pipeErr = e;
+      });
       let first = -1;
       let written = 0;
       try {
@@ -168,8 +174,13 @@ function speakerSink(clock: Clock, lock: string): Sink {
           if (first < 0) first = clock.now() - t0;
           written += c.length;
           if (!child.stdin?.write(c)) {
-            await new Promise<void>((r) => child.stdin?.once("drain", () => r()));
+            // ffplay may die mid-write (a cut): stop waiting for a drain that never comes.
+            await Promise.race([
+              new Promise<void>((r) => child.stdin?.once("drain", () => r())),
+              exited,
+            ]);
           }
+          if (pipeErr) throw pipeErr;
         }
       } catch (e) {
         if (!signal.aborted) {
