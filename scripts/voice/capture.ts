@@ -199,7 +199,9 @@ function openFile(path: string, clock: Clock): Capture {
       o += CHUNK_BYTES;
       if (clock === "real") {
         const now = performance.now();
-        if (!due) due = now;
+        // Paced from the first read, or again after a pause (voiced held): a file is
+        // the room while listening, so the time it was not read never happened.
+        if (!due || now - due > 4 * CHUNK_MS) due = now;
         due += CHUNK_MS;
         if (due > now) await Bun.sleep(due - now);
       }

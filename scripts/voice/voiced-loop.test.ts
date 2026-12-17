@@ -366,6 +366,9 @@ describe("heardPrefix", () => {
     expect(heardPrefix("One. Two three. Four.", 4)).toBe("One.");
     expect(heardPrefix("One. Two three. Four.", 16)).toBe("Two three.");
     expect(heardPrefix("One. Two three.", 2)).toBe("");
+    const t = "I've created converseprobe.txt in the folder. It says hello.";
+    expect(heardPrefix(t, t.length)).toBe("It says hello.");
+    expect(heardPrefix(t, 50)).toBe("I've created converseprobe.txt in the folder.");
   });
 });
 
@@ -387,4 +390,19 @@ describe("protocol", () => {
     });
     expect(() => parseCmd('{"cmd":"exitphrase"}')).toThrow(/unknown cmd/);
   });
+});
+
+describe.skipIf(!hasBridge || !haveFixtures())("commands while speaking", () => {
+  test("a hold or listen sent while speaking replaces the speak's after", async () => {
+    const input = wav("room-s.wav", new Pcm().noise(30_000, 20).bytes());
+    const r = new Run(input, { BRIDGE_TTS_FAKE: "sentence:150" }, (e, run) => {
+      if (e.ev === "ready")
+        run.send({ cmd: "speak", id: "w", text: "Needs you. At the keyboard.", after: "hold" });
+      if (e.ev === "speaking") run.send({ cmd: "listen", busy: true });
+      if (e.ev === "state" && e.s === "armed") run.send({ cmd: "quit" });
+    });
+    await r.exited;
+    const states = r.of("state").map((e) => e.s);
+    expect(states.slice(-2)).toEqual(["speaking", "armed"]);
+  }, 30_000);
 });

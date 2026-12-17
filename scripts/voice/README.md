@@ -27,7 +27,7 @@ protocol. It knows nothing about the session it serves.
 | Command | Effect |
 |---|---|
 | `{"cmd":"listen","busy":false}` | Arm a fresh endpointer. `busy:true` while the session works: silence never ends the mode, misses don't count. While armed it only updates `busy` |
-| `{"cmd":"hold","why":"typing"}` | Read the mic, judge nothing |
+| `{"cmd":"hold","why":"typing"}` | Read the mic, judge nothing. A `listen` or `hold` sent while speaking replaces that speak's `after` |
 | `{"cmd":"speak","id":"t1","text":"...","after":"listen"\|"hold"}` | `speakable()` (whole reply, 600 chars), Phonon stream, play, 300 ms guard, then arm or hold |
 | `{"cmd":"stop"}` | Cut the speech (`spoken cut:true`), arm at once |
 | `{"cmd":"quit"}` | Release everything, `exit quit`. EOF on stdin is `exit eof` |

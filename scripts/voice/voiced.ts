@@ -226,11 +226,14 @@ export interface TurnTiming {
 
 /** The last whole sentence of `text` within its first `chars` characters: what was heard of a cut reply. */
 export function heardPrefix(text: string, chars: number): string {
+  // A sentence ends at . ? or ! followed by a space or the end ("file.txt" does not).
   let heard = "";
-  const re = /[^.?!]+[.?!]+(\s|$)/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    if (m.index + m[0].trimEnd().length > chars) break;
-    heard = m[0].trim();
+  let end = 0;
+  for (const sentence of text.split(/(?<=[.?!])\s+/)) {
+    const at = text.indexOf(sentence, end);
+    end = at + sentence.length;
+    if (!/[.?!]$/.test(sentence) || end > chars) break;
+    heard = sentence;
   }
   return heard;
 }
@@ -247,6 +250,8 @@ export class Voiced {
   private judged = 0;
   private speakCtl: AbortController | null = null;
   private speakDone: Promise<void> = Promise.resolve();
+  /** A listen or hold that came while speaking: it replaces the speak's `after`. */
+  private pendingAfter: { after: "listen" | "hold"; why?: string } | null = null;
   private guardUntil = -1;
   private wakers: (() => void)[] = [];
   private uttAt = -1;
@@ -401,9 +406,11 @@ export class Voiced {
     switch (cmd.cmd) {
       case "listen":
         this.busy = cmd.busy === true;
+        if (this.state === "speaking") this.pendingAfter = { after: "listen" };
         if (this.state === "speaking" || this.state === "transcribing" || this.judging) return;
         return this.arm();
       case "hold":
+        if (this.state === "speaking") this.pendingAfter = { after: "hold", why: cmd.why };
         if (this.state === "speaking" || this.state === "transcribing") return;
         this.ep = null;
         return this.setState("held", cmd.why);
@@ -425,6 +432,7 @@ export class Voiced {
     if (this.exiting) return;
     const ctl = new AbortController();
     this.speakCtl = ctl;
+    this.pendingAfter = null;
     let done!: () => void;
     this.speakDone = new Promise((r) => (done = r));
     const turn = this.uttAt >= 0 ? this.turns[this.turns.length - 1] : undefined;
@@ -470,8 +478,12 @@ export class Voiced {
         await this.clock.sleep(GUARD_MS).catch(() => {});
       }
       if (this.exiting || this.state !== "speaking") return;
-      if (after === "hold") return this.setState("held", "spoken");
-      this.busy = false;
+      const override = this.pendingAfter;
+      this.pendingAfter = null;
+      const next: { after: "listen" | "hold"; why?: string } = override ?? { after };
+      if (next.after === "hold") return this.setState("held", next.why ?? "spoken");
+      // A reply's own "listen": the session is idle. A listen sent meanwhile set busy itself.
+      if (!override) this.busy = false;
       this.arm();
     } finally {
       done();

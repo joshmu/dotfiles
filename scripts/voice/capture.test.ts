@@ -110,3 +110,22 @@ describe("mic_silent", () => {
     expect(q.feed(zero)).toBe(false);
   });
 });
+
+describe("file pacing", () => {
+  test("a real-clock file read after a pause does not burst", async () => {
+    const { openCapture } = await import("./capture");
+    const { Pcm } = await import("./test/synth");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const f = join(mkdtempSync(join(tmpdir(), "pace-")), "p.wav");
+    writeFileSync(f, new Pcm().noise(2000, 20).bytes());
+    const cap = openCapture(f, "real");
+    await cap.next();
+    await Bun.sleep(400);
+    const t0 = performance.now();
+    for (let i = 0; i < 5; i++) await cap.next();
+    expect(performance.now() - t0).toBeGreaterThan(120);
+    cap.close();
+  });
+});
