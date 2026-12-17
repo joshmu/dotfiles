@@ -119,33 +119,50 @@ export interface AutoLabel {
   speech: { start: number; stop: number };
   expect: string;
   threshold: number;
+  /** The clip's quiet level (10th percentile): what padding should sound like. */
+  floor: number;
+  /** Runs of speech separated by at least `hang` of quiet. Only the first is labelled. */
+  clusters: number;
+  /** A speech-level pair ends in the clip's last 3 chunks: it ended mid-utterance. */
+  truncated: boolean;
 }
 
 /** A label for a prompted one-utterance clip, from its own levels: speech is the
  * span of runs of 2+ chunks above floor + 12% of the floor-to-peak gap (at least
- * 3x the floor). END is expected `hang` after it, with room for the endpointer's
- * lower release threshold holding a decaying tail a little longer. Null when the
- * clip has no such run. */
+ * 3x the floor). Runs more than `hang` apart are separate turns to the
+ * endpointer, so only the first cluster is labelled (a long pause or a later
+ * blip is not part of it). END is expected `hang` after it, with room for the
+ * endpointer's lower release threshold holding a decaying tail a little longer.
+ * Null when the clip has no such run. */
 export function autoLabel(rms: number[], hangMs: number): AutoLabel | null {
   if (rms.length < 4) return null;
   const sorted = [...rms].sort((a, b) => a - b);
   const floor = sorted[Math.floor(sorted.length * 0.1)] ?? 0;
   const peak = sorted[Math.floor(sorted.length * 0.98)] ?? 0;
   const threshold = Math.max(Math.round(floor + 0.12 * (peak - floor)), floor * 3, 1);
+  const gapChunks = Math.ceil(hangMs / CHUNK_MS);
   let first = -1;
   let last = -1;
+  let clusters = 0;
+  let prevLast = -1;
   for (let i = 0; i + 1 < rms.length; i++) {
     if ((rms[i] ?? 0) > threshold && (rms[i + 1] ?? 0) > threshold) {
+      if (prevLast < 0 || i - prevLast > gapChunks) clusters++;
       if (first < 0) first = i;
-      last = i + 1;
+      if (clusters === 1) last = i + 1;
+      prevLast = i + 1;
     }
   }
   if (first < 0) return null;
+  const truncated = prevLast >= rms.length - 3;
   const start = first * CHUNK_MS;
   const stop = (last + 1) * CHUNK_MS;
   return {
     speech: { start, stop },
     expect: `end@${stop + hangMs - 2 * CHUNK_MS}..${stop + hangMs + 400}`,
     threshold,
+    floor,
+    clusters,
+    truncated,
   };
 }

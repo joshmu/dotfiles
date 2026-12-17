@@ -225,15 +225,19 @@ export async function run(a: Args): Promise<number> {
     }
     const needMs = label.speech.stop + room.hangMs + 600;
     const padMs = Math.max(0, needMs - clip.length * CHUNK_MS);
-    const pad = padMs ? padFloor(clip, padMs) : [];
+    // Pad with the clip's quiet level: the tail may still be speech (a late start).
+    const pad = padMs && !label.truncated ? padFloor(clip, padMs, label.floor) : [];
     traces.push({
       file: `macbook-speech-${n + 1}.rms`,
       text: formatTrace(
         {
-          expect: label.expect,
+          expect: label.truncated ? undefined : label.expect,
           source: `MacBook Pro mic via ffmpeg, Josh at the desk reading "${s}"`,
           speech: `${label.speech.start}..${label.speech.stop}`,
-          label: `auto (span of 2+ chunks above ${label.threshold})`,
+          label: `auto (first cluster of 2+ chunks above ${label.threshold}, ${label.clusters} cluster${label.clusters === 1 ? "" : "s"})`,
+          xfail: label.truncated
+            ? "the clip ended mid-speech (a late start); no END to judge"
+            : undefined,
           pad: pad.length ? String(pad.length) : undefined,
         },
         [...clip, ...pad],

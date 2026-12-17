@@ -27,10 +27,32 @@ protocol. It knows nothing about the session it serves.
 
 ## Mac thresholds
 
-Provisional until the measuring run: `abs_on=200`, `abs_off=60` (estimates, not measured). Measure with:
+Measured 2026-12-17 with `measure-session.ts` (Josh at the desk, built-in mic through ffmpeg): **`abs_on=540`, `abs_off=100`**, the device timings otherwise (`ep-config.ts`). `bun scripts/voice/sweep.ts` on `test/ep_traces/macbook-*`:
 
-```
-bun ~/dotfiles/scripts/voice/measure-session.ts
-```
+| abs_on | passing abs_off | failing at best abs_off |
+|---|---|---|
+| 100 | none | room, speech-4, tail-1, tail-2 |
+| 140 | none | room, tail-2 |
+| 220 | none | speech-3 |
+| 300 | none | tail-2 |
+| 380 | 80-140 | - |
+| 440-680 | 60-140 | - |
+| 700 | none | speech-5 |
+| 800 | none | speech-3, speech-5 |
+| 1000 | none | speech-3, speech-5, speech-6 |
 
-then `bun scripts/voice/sweep.ts` prints the table and the pick, which goes into `ep-config.ts`.
+The pick is the middle of the passing run (380-680) and of its `abs_off` (60-140). The edges: tail-2 holds a 361 speaker-bleed burst 5.8 s after the guard; above 680 the soft last word of speech-5 ("reply", 602/694) can't resume the turn, so it ends 360 ms early.
+
+Label fixes (each noted in the trace's `# relabel:` header):
+- **speech-1** is `xfail`: Josh started late (7.64 s) and the 9 s clip ends mid-sentence. The old 39 pad chunks came from the tail median, so they were speech-level, and are removed.
+- **speech-2** paused 2.36 s at the "...". Past the 1000 ms hang that is two turns, so the label is the first phrase.
+- **speech-3** ("Yes.") had its label run on to a 2-chunk blip 3.9 s after the word.
+- `autoLabel` now labels the first cluster (runs more than the hang apart are separate turns), flags a clip that ends loud, and pads with the clip's floor.
+
+**Typing is `xfail`: energy can't separate it from short words.** Keystroke bursts reach 854-1369, with up to 15 chunks in a row above 120. Typing passes only from `abs_on` 900, where "Yes." (440 ms voiced, fails above 780) and speech-5 fail. At the pick, 25 s of typing gives 2 turns, one with 1480 ms voiced, so no `min_voiced_ms` that keeps "Yes." rejects it. Covered instead by:
+1. the mod's `prompt.edit` hold: typing into the prompt holds listening;
+2. the miss rule: keystrokes that reach STT transcribe empty, count as misses, and two end the mode.
+
+Silero VAD is the upgrade if J1 shows typing in other apps producing words or ending conversations.
+
+TCC: a child of Claude Code (Bash under Herdr in Ghostty) reads the mic (`micSilent:false`), so no LaunchAgent fallback.

@@ -33,6 +33,18 @@ describe("autoLabel", () => {
     );
     expect(judgeTrace(t, MAC_DEFAULTS).ok).toBe(true);
   });
+  test("labels only the first cluster: a later blip or a pause past the hang is another turn", () => {
+    const rms = [...level(25, 20), ...level(12, 800), ...level(60, 20), 300, 300, ...level(40, 20)];
+    const l = autoLabel(rms, 1000)!;
+    expect(l.speech).toEqual({ start: 25 * CHUNK_MS, stop: 37 * CHUNK_MS });
+    expect(l.clusters).toBe(2);
+    expect(l.truncated).toBe(false);
+  });
+  test("flags a clip that ends mid-speech (a late start)", () => {
+    const l = autoLabel([...level(150, 20), ...level(30, 700), 90, 20], 1000)!;
+    expect(l.truncated).toBe(true);
+    expect(l.floor).toBeLessThan(30);
+  });
   test("ignores a lone click and returns null for the room", () => {
     expect(autoLabel([...level(40, 20), 3000, ...level(40, 20)], 1000)).toBeNull();
   });
