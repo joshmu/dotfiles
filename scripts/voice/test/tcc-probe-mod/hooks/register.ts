@@ -1,6 +1,6 @@
 // One-off microphone permission check for the voice sidecar: /voice-tcc-probe
 // opens `voiced --measure 3 --summary` as a child of this session over
-// $.process.open (the path the converse mod uses) and reports what it read.
+// $.process.open (the path the convo mod uses) and reports what it read.
 // All-zero frames mean macOS gave this process tree silence instead of the mic.
 import type { Register } from "claude-code";
 

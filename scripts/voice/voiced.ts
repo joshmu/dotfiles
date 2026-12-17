@@ -12,7 +12,7 @@
 // Every flag is also an env var: VOICED_INPUT, VOICED_SINK, VOICED_CLOCK,
 // VOICED_TRACE, VOICED_TRACE_TEXT=1, VOICED_EP, VOICED_OWNER. Others:
 // VOICED_TTS, VOICED_STT(_FIXTURE), VOICED_LOCK
-// (the lock file, default ~/.claude/.toggles/converse-active).
+// (the lock file, default ~/.claude/.toggles/convo-active).
 import {
   appendFileSync,
   closeSync,
@@ -62,16 +62,20 @@ export interface Options {
   sink: string;
   trace: string | null;
   traceText: boolean;
+  /** Re-transcribe the utterance so far while Josh talks and emit `partial` events. */
+  partials: boolean;
   lock: string;
 }
 
-export const DEFAULT_LOCK = join(homedir(), ".claude/.toggles/converse-active");
+export const DEFAULT_LOCK = join(homedir(), ".claude/.toggles/convo-active");
 /** After playback, nothing is judged for this long (the speaker tail). */
 export const GUARD_MS = 300;
 /** Two misses in a row end the mode (HUB_CONV_MAX_MISSES). */
 export const MAX_MISSES = 2;
 /** For the "heard" note on a cut reply: Phonon Harper's pace, about 70 ms a character. */
 export const MS_PER_CHAR = 70;
+/** How much new audio (ms) between partial transcripts. */
+export const PARTIAL_MS = 1000;
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined>): Options {
   const flags = new Map<string, string>();
@@ -79,7 +83,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     const a = argv[i] ?? "";
     if (!a.startsWith("--")) throw new Error(`unexpected argument ${a}`);
     const [k, inline] = a.slice(2).split(/=(.*)/s);
-    if (k === "summary" || k === "trace-text") {
+    if (k === "summary" || k === "trace-text" || k === "partials") {
       flags.set(k ?? "", "1");
     } else if (inline !== undefined) {
       flags.set(k ?? "", inline);
@@ -99,6 +103,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     "sink",
     "trace",
     "trace-text",
+    "partials",
   ]);
   for (const k of flags.keys()) if (!known.has(k)) throw new Error(`unknown flag --${k}`);
   const clock = (flags.get("clock") ?? env.VOICED_CLOCK ?? "real") as ClockKind;
@@ -116,6 +121,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     sink: flags.get("sink") || env.VOICED_SINK || "speaker",
     trace: flags.get("trace") || env.VOICED_TRACE || null,
     traceText: flags.has("trace-text") || env.VOICED_TRACE_TEXT === "1",
+    partials: flags.has("partials") || env.VOICED_PARTIALS === "1",
     lock: env.VOICED_LOCK || DEFAULT_LOCK,
   };
 }
@@ -256,6 +262,8 @@ export class Voiced {
   private wakers: (() => void)[] = [];
   private uttAt = -1;
   private sttN = 0;
+  private partialAt = 0;
+  private partialBusy = false;
   private exiting = false;
   private readonly probe = new SilenceProbe();
 
@@ -301,6 +309,7 @@ export class Voiced {
     this.cap.flush(); // mic frames queued while not judging are stale
     this.ep = new Endpointer(this.opts.ep);
     this.buf = [];
+    this.partialAt = 0;
     this.setState("armed");
   }
 
@@ -342,7 +351,35 @@ export class Voiced {
       if (this.busy) return this.arm(); // the session is working: silence ends nothing
       return this.exit("no_speech");
     }
-    if (r === "end" || r === "max") await this.finish(ep, r);
+    if (r === "end" || r === "max") return this.finish(ep, r);
+    if (
+      this.opts.partials &&
+      this.state === "hearing" &&
+      !this.partialBusy &&
+      ep.tMs - this.partialAt >= PARTIAL_MS
+    ) {
+      this.partialAt = ep.tMs;
+      void this.partial(ep);
+    }
+  }
+
+  /** The utterance so far, transcribed in the background; dropped once that utterance is over. */
+  private async partial(ep: Endpointer): Promise<void> {
+    this.partialBusy = true;
+    const pcm = Buffer.concat(this.buf.slice(ep.span().start / CHUNK_MS));
+    const wav = join(tmpdir(), `voiced-${process.pid}-p${++this.sttN}.wav`);
+    try {
+      writeFileSync(wav, Buffer.concat([wavHeader(pcm.length), pcm]));
+      const text = (await this.engines.stt.transcribe(wav)).text.trim();
+      if (text && this.ep === ep && !this.exiting) this.emit({ ev: "partial", text });
+    } catch {
+      // A partial is a preview: the final transcript reports its own errors.
+    } finally {
+      this.partialBusy = false;
+      try {
+        unlinkSync(wav);
+      } catch {}
+    }
   }
 
   private async finish(ep: Endpointer, r: "end" | "max"): Promise<void> {

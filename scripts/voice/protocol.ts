@@ -48,6 +48,7 @@ export type Ev =
       ms: { speech: number; ep: number; stt: number };
       engine: string;
     }
+  | { ev: "partial"; text: string }
   | { ev: "miss"; why: "empty" | "short" | "stt_error"; misses: number; counted: boolean }
   | { ev: "speaking"; id: string; text: string }
   | {

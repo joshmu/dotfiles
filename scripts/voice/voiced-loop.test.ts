@@ -202,6 +202,20 @@ describe.skipIf(!hasHandy)("V1 with real STT", () => {
     }
   }, 30_000);
 
+  test("--partials previews the utterance while it is heard; off, none come", async () => {
+    const input = wav("partials.wav", conversation(["pause", 16000]));
+    // A real clock: a partial is only kept while its utterance is still being heard.
+    const on = new Run(input, { VOICED_CLOCK: "real" }, replier(), ["--partials"]);
+    await on.exited;
+    const partials = on.of("partial");
+    expect(partials.length).toBeGreaterThan(0);
+    const said = on.events.findIndex((e) => e.ev === "utterance");
+    expect(on.events.findLastIndex((e) => e.ev === "partial")).toBeLessThan(said);
+    const off = new Run(input, {}, replier());
+    await off.exited;
+    expect(off.of("partial")).toEqual([]);
+  }, 60_000);
+
   test("the gated-tool request transcribes", async () => {
     const r = new Run(wav("write.wav", conversation(["write", 16000])), {}, replier());
     await r.exited;

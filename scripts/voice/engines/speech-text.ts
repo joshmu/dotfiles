@@ -1,6 +1,5 @@
 // What a reply sounds like: pure text helpers with no side effects. speakable() is what voiced
 // says for a reply; foldAscii() is the same folding with a cap, for short screens.
-export const SPEECH_CAP = 600;
 
 const FOLD: Record<string, string> = {
   "‘": "'",
@@ -64,8 +63,8 @@ function foldText(text: string): string {
 }
 
 /** What the speaker says for a reply: markdown marks, code and bullets removed, URLs read as
- * "link", typography folded, then cut at the last sentence end at or before SPEECH_CAP (else the
- * last word boundary). Never appends "...". The screen shows foldAscii(reply, REPLY_CAP). */
+ * "link", typography folded. The whole reply is spoken: Esc cuts it. The screen shows
+ * foldAscii(reply, REPLY_CAP). */
 export function speakable(reply: string): string {
   let t = reply
     .replace(/```[\s\S]*?(```|$)/g, " ")
@@ -77,12 +76,5 @@ export function speakable(reply: string): string {
     .replace(/\s+([.,;:?!])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-  if (t.length <= SPEECH_CAP) return t;
-  const head = t.slice(0, SPEECH_CAP + 1);
-  let cut = -1;
-  for (let i = 0; i < SPEECH_CAP; i++)
-    if (/[.?!]/.test(head[i]) && (i + 1 >= head.length || head[i + 1] === " ")) cut = i + 1;
-  if (cut > 0) return t.slice(0, cut);
-  const sp = head.lastIndexOf(" ");
-  return (sp > 0 ? t.slice(0, sp) : t.slice(0, SPEECH_CAP)).trim();
+  return t;
 }

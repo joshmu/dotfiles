@@ -39,13 +39,14 @@ folder: no other checkout is needed.
 
 Events: `ready`, `state` (armed, hearing, transcribing, held, speaking), `level` (about 8/s while judging), `utterance`, `miss` (`counted:false` while busy), `speaking`, `spoken` (with `heard`, the last whole sentence heard, estimated at 70 ms a character), `error`, `exit` (`no_speech`, `misses`, `quit`, `busy` with `owner`, `mic_silent`, `eof`, `input_end`, `error`).
 
-Rules: half duplex (nothing judged while speaking or for 300 ms after); a miss is an empty transcript or one word not on the short list (yes, no, okay, ok, sure, thanks, go ahead, stop), two in a row end the mode; no spoken exit phrases; voiced holds itself after each utterance until told to listen. One mic owner: `~/.claude/.toggles/converse-active` (`VOICED_LOCK`), `O_EXCL`, a dead owner's file taken over, removed on every exit path.
+Rules: half duplex (nothing judged while speaking or for 300 ms after); a miss is an empty transcript or one word not on the short list (yes, no, okay, ok, sure, thanks, go ahead, stop), two in a row end the mode; no spoken exit phrases; voiced holds itself after each utterance until told to listen. One mic owner: `~/.claude/.toggles/convo-active` (`VOICED_LOCK`), `O_EXCL`, a dead owner's file taken over, removed on every exit path.
 
 ## Test seams
 
 - `--input mic[:<device>] | <file.wav>` (`VOICED_INPUT`): the default is `mic:MacBook Pro Microphone`, by name, because AirPods also list as an input.
 - `--clock real | fast` (`VOICED_CLOCK`): `fast` reads a file as quickly as it is pulled.
 - `--ep abs_on=..,hang_ms=..` (`VOICED_EP`): endpointer overrides by their C field names.
+- `--partials` (`VOICED_PARTIALS=1`): while an utterance is heard, re-transcribe it about once a second and emit `partial` events (a live preview; the `utterance` event stays the transcript).
 - `--sink speaker | null | file:<dir>` (`VOICED_SINK`): `file:` writes `<id>.wav` of what was heard; both hold each clip for its length on the clock.
 - `--trace <file.jsonl>` (`VOICED_TRACE`): every judged chunk's RMS and every event, plus a closing summary (`duplex_overlap`, per-turn `speech_ms`, `ep_ms`, `stt_ms`, `turn_ms`, `first_sound_ms`). Text is redacted unless `--trace-text`.
 - `VOICED_TTS=phonon|kokoro|fixture|silence`, `VOICED_STT=fixture` + `VOICED_STT_FIXTURE` (one transcript per line), `VOICED_LOCK`.
