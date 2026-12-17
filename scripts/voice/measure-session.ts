@@ -101,7 +101,9 @@ class Recorder {
   /** Takes audio until `p` settles. */
   async waitFor(p: Promise<unknown>): Promise<void> {
     let done = false;
-    void p.finally(() => (done = true));
+    void p.finally(() => {
+      done = true;
+    });
     while (!done && (await this.pullOne()));
     await p;
   }
